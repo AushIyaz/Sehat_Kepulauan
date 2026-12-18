@@ -124,6 +124,11 @@ export interface AuthClient {
     path: string,
     options?: RequestOptions,
   ): Promise<{ data: T[]; pagination: Pagination }>;
+  /** GET dengan ETag/If-None-Match (master cache); 304 tanpa body. */
+  requestConditional<T>(
+    path: string,
+    etag?: string,
+  ): Promise<{ notModified: boolean; body: T | null; etag: string | null }>;
 }
 
 export interface RequestOptions {
@@ -131,6 +136,12 @@ export interface RequestOptions {
   body?: unknown;
   /** Lewati retry-refresh (dipakai jalur auth itu sendiri). */
   skipRefreshRetry?: boolean;
+  /**
+   * Key eksplisit untuk retry logis (mis. submit form yang gagal jaringan):
+   * pakai key yang sama agar server tidak memproses ganda. Bila kosong,
+   * key UUID baru dibuat per panggilan.
+   */
+  idempotencyKey?: string;
 }
 
 const DEVICE_ID_KEY = "sehatkepulauan.deviceId";
@@ -337,9 +348,12 @@ export function createAuthClient(options: {
 
   async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
     const method = opts.method ?? "GET";
-    // Satu key per panggilan logis; retry internal memakai key yang sama.
+    // Satu key per panggilan logis; retry internal (dan retry form yang
+    // mengirim key eksplisit) memakai key yang sama.
     const idempotencyKey =
-      method === "GET" ? undefined : newIdempotencyKey();
+      method === "GET"
+        ? undefined
+        : (opts.idempotencyKey ?? newIdempotencyKey());
     const isAuthPath =
       path.startsWith("/auth/login") ||
       path.startsWith("/auth/refresh") ||
@@ -403,6 +417,59 @@ export function createAuthClient(options: {
       }
       await refresh();
       return read();
+    }
+  }
+
+  async function requestConditional<T>(
+    path: string,
+    etag?: string,
+  ): Promise<{ notModified: boolean; body: T | null; etag: string | null }> {
+    const run = async () => {
+      const headers: Record<string, string> = {};
+      if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+      if (etag) headers["If-None-Match"] = etag;
+      const response = await fetchFn(`${baseUrl}${path}`, {
+        method: "GET",
+        headers,
+      });
+      const responseEtag = response.headers?.get?.("ETag") ?? null;
+      if (response.status === 304) {
+        return { notModified: true, body: null, etag: responseEtag ?? etag ?? null };
+      }
+      const payload = (await response.json().catch(() => null)) as
+        | T
+        | { error?: { code?: string; message?: string; details?: unknown } }
+        | null;
+      if (!response.ok) {
+        const errorPayload = payload as
+          | { error?: { code?: string; message?: string; details?: unknown } }
+          | null;
+        const code = errorPayload?.error?.code ?? `HTTP_${response.status}`;
+        const message =
+          errorPayload?.error?.message ?? `Permintaan gagal: HTTP ${response.status}`;
+        const error = new ApiClientError(
+          response.status,
+          code,
+          message,
+          errorPayload?.error?.details,
+        );
+        if (error.wipeRequired) notifyWipe();
+        throw error;
+      }
+      return { notModified: false, body: payload as T | null, etag: responseEtag };
+    };
+    try {
+      return await run();
+    } catch (error) {
+      if (
+        !(error instanceof ApiClientError) ||
+        error.status !== 401 ||
+        !storage.getItem(REFRESH_TOKEN_KEY)
+      ) {
+        throw error;
+      }
+      await refresh();
+      return run();
     }
   }
 
@@ -507,6 +574,7 @@ export function createAuthClient(options: {
 
     request,
     requestPage,
+    requestConditional,
   };
   return client;
 }

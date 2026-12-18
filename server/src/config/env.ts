@@ -50,6 +50,26 @@ export const envSchema = z.object({
    */
   MFA_REQUIRED_FOR_PUSKESMAS: envFlag("false"),
   MFA_REQUIRED_FOR_DINKES: envFlag("false"),
+  /**
+   * PII (Slice 2): kunci AES-256-GCM untuk NIK/kontak at-rest dan pepper
+   * HMAC-SHA256 untuk hash NIK (dedup). Terpisah dari kunci MFA/JWT.
+   * Opsional di schema agar test non-PII tetap jalan; operasi PII
+   * fail-closed dengan pesan jelas bila kosong, dan production menolak
+   * start tanpa keduanya.
+   */
+  PII_ENCRYPTION_KEY: z.string().min(16).optional(),
+  NIK_HASH_PEPPER: z.string().min(16).optional(),
+}).superRefine((value, ctx) => {
+  if (value.NODE_ENV !== "production") return;
+  for (const key of ["PII_ENCRYPTION_KEY", "NIK_HASH_PEPPER"] as const) {
+    if (!value[key]) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [key],
+        message: `${key} wajib diisi di production (fail-closed, ambil dari secret manager).`,
+      });
+    }
+  }
 });
 
 export type Env = z.infer<typeof envSchema>;

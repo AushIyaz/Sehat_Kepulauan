@@ -18,7 +18,7 @@ export function MfaEnrollmentPage() {
   useEffect(() => {
     if (requested.current || enrollment) return;
     requested.current = true;
-    enrollMfa().catch((err: unknown) => setError(pesanGalat(err)));
+    enrollMfa().catch((err: unknown) => setError(pesanGalat(err, "mfa")));
   }, [enrollment, enrollMfa]);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -29,7 +29,7 @@ export function MfaEnrollmentPage() {
       await verifyMfa(code.trim());
       setCode("");
     } catch (err) {
-      setError(pesanGalat(err));
+      setError(pesanGalat(err, "mfa"));
     } finally {
       setBusy(false);
     }

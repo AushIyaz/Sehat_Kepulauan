@@ -50,6 +50,12 @@ components:
       in: query
       required: false
       schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      required: false
+      schema: { type: string }
+      description: ETag dari respons master sebelumnya; bila cocok server membalas 304 tanpa body.
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -112,6 +118,15 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    UnprocessableEntity:
+      description: |
+        Payload valid secara bentuk tetapi melanggar aturan bisnis
+        (UNPROCESSABLE_ENTITY), cth. menolak rujukan darurat (BR-03).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotModified:
+      description: ETag cocok — body tidak dikirim (cache klien masih valid).
     IdempotencyConflict:
       description: Idempotency-Key sama dengan payload berbeda (IDEMPOTENCY_CONFLICT)
       content:
@@ -150,7 +165,7 @@ components:
           properties:
             code:
               type: string
-              enum: [VALIDATION_ERROR, UNAUTHORIZED, MFA_REQUIRED, DEVICE_REVOKED, FORBIDDEN, IDEMPOTENCY_CONFLICT, CONFLICT, PRE_DPIA_BLOCKED, NOT_FOUND, INTERNAL_ERROR, NOT_IMPLEMENTED]
+              enum: [VALIDATION_ERROR, UNAUTHORIZED, MFA_REQUIRED, DEVICE_REVOKED, FORBIDDEN, IDEMPOTENCY_CONFLICT, CONFLICT, UNPROCESSABLE_ENTITY, PRE_DPIA_BLOCKED, NOT_FOUND, INTERNAL_ERROR, NOT_IMPLEMENTED]
             message: { type: string }
             details: { description: Rincian opsional (mis. isu validasi per field) }
     StubList:
@@ -182,7 +197,7 @@ components:
       enum: [STATUS_COLLISION, FIELD_MISMATCH, VERSION_MISMATCH, DUPLICATE_IDENTITY]
     AuditAction:
       type: string
-      enum: [LOGIN_SUCCESS, LOGIN_FAILED, MFA_VERIFIED, MFA_FAILED, LOGOUT, DEVICE_REVOKED, PATIENT_CREATED, PATIENT_MERGED, REFERRAL_CREATED, REFERRAL_STATUS_CHANGED, REFERRAL_REJECTED, REFERRAL_SUPPLEMENTED, SYNC_PUSH, SYNC_PULL, MIGRATION_BLOCKED_PRE_DPIA, DATA_EXPORTED, MFA_ENROLLMENT_STARTED, MFA_ENROLLED, REFRESH_TOKEN_REUSE, RBAC_FORBIDDEN, WIPE_REQUESTED, WIPE_ACKED]
+      enum: [LOGIN_SUCCESS, LOGIN_FAILED, MFA_VERIFIED, MFA_FAILED, LOGOUT, DEVICE_REVOKED, PATIENT_CREATED, PATIENT_VIEWED, PATIENT_MERGED, REFERRAL_CREATED, REFERRAL_STATUS_CHANGED, REFERRAL_REJECTED, REFERRAL_SUPPLEMENTED, SYNC_PUSH, SYNC_PULL, MIGRATION_BLOCKED_PRE_DPIA, DATA_EXPORTED, MFA_ENROLLMENT_STARTED, MFA_ENROLLED, REFRESH_TOKEN_REUSE, RBAC_FORBIDDEN, WIPE_REQUESTED, WIPE_ACKED]
     Facility:
       type: object
       required: [id, code, name, facility_type, is_active]
@@ -413,35 +428,68 @@ components:
         pagination: { $ref: "#/components/schemas/Pagination" }
     PatientSummary:
       type: object
-      required: [id, synthetic_code, age_years, sex, village_code]
+      required: [id, synthetic_code, full_name, age_years, birth_date, sex, village_code, is_temp_id, nik_masked, contact_masked]
+      description: PII (NIK/kontak) SELALU tersamar di respons; tidak pernah dikirim mentah.
       properties:
         id: { type: string, format: uuid, description: UUID sisi klien }
         synthetic_code: { type: string, example: SYN-PKM-MLK-01-0001 }
+        full_name: { type: string, nullable: true }
         age_years: { type: integer, minimum: 0, maximum: 130, nullable: true }
+        birth_date: { type: string, format: date, nullable: true }
         sex: { type: string, enum: [L, P], nullable: true }
         village_code: { type: string, nullable: true }
+        is_temp_id: { type: boolean, description: ID sementara tanpa NIK }
+        nik_masked: { type: string, nullable: true, example: "3201**********01" }
+        contact_masked: { type: string, nullable: true }
+        match_score: { type: number, minimum: 0, maximum: 1 }
+        match_reasons:
+          type: array
+          items: { type: string }
+    PatientDetail:
+      allOf:
+        - $ref: "#/components/schemas/PatientSummary"
+        - type: object
+          required: [origin_facility_code, merged_into_id, created_at, updated_at]
+          properties:
+            origin_facility_code: { type: string, nullable: true }
+            merged_into_id: { type: string, format: uuid, nullable: true }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
     PatientEnvelope:
       type: object
       required: [data]
       properties:
-        data: { $ref: "#/components/schemas/PatientSummary" }
+        data: { $ref: "#/components/schemas/PatientDetail" }
     CreatePatientRequest:
       type: object
-      required: [patient_id, synthetic_code]
+      required: [patient_id, full_name, decision_at_device]
       properties:
         patient_id: { type: string, format: uuid, description: UUID dibuat klien }
-        synthetic_code: { type: string }
+        synthetic_code: { type: string, description: Opsional; server membuat bila kosong }
+        full_name: { type: string, minLength: 2, maxLength: 200 }
+        nik:
+          type: string
+          pattern: '^[0-9]{16}$'
+          description: Dienkripsi AES-256-GCM di server; dedup memakai hash HMAC ber-pepper.
+        contact: { type: string, description: Dienkripsi AES-256-GCM; respons selalu tersamar. }
+        birth_date: { type: string, format: date }
         age_years: { type: integer, minimum: 0, maximum: 130 }
         sex: { type: string, enum: [L, P] }
         village_code: { type: string }
+        temp_id_flag: { type: boolean, default: false, description: ID sementara tanpa NIK. }
+        decision_at_device: { type: string, format: date-time }
     MatchCheckRequest:
       type: object
-      description: Minimal synthetic_code, atau kombinasi age_years + sex + village_code.
+      required: [full_name]
+      description: Wajib mengisi NIK atau tanggal lahir/perkiraan usia. Pencocokan dua faktor (NIK hash ATAU kemiripan nama + tanggal lahir/usia + desa).
       properties:
-        synthetic_code: { type: string }
+        full_name: { type: string, minLength: 2, maxLength: 200 }
+        nik: { type: string, pattern: '^[0-9]{16}$' }
+        birth_date: { type: string, format: date }
         age_years: { type: integer, minimum: 0, maximum: 130 }
         sex: { type: string, enum: [L, P] }
         village_code: { type: string }
+        exclude_patient_id: { type: string, format: uuid }
     MatchCheckData:
       type: object
       required: [candidates]
@@ -499,28 +547,86 @@ components:
         treatments_given: { type: string }
         referral_reason: { type: string }
         weather_code: { $ref: "#/components/schemas/WeatherCode", default: NORMAL }
+        is_emergency_override:
+          type: boolean
+          default: false
+          description: F4 kirim dulu, data menyusul. Hanya boleh true bila urgency GAWAT_DARURAT.
         decision_at_device: { type: string, format: date-time }
     ReferralSummary:
       type: object
-      required: [id, patient_id, from_facility_code, to_facility_code, status, urgency, weather_code, decision_at_device, received_at_server]
+      required: [id, referral_code, patient_id, from_facility_code, to_facility_code, status, urgency, is_emergency_override, weather_code, clinical_completeness_pct, missing_fields_count, decision_at_device, received_at_server]
       properties:
         id: { type: string, format: uuid }
+        referral_code: { type: string }
         patient_id: { type: string, format: uuid }
         from_facility_code: { type: string }
         to_facility_code: { type: string }
         status: { $ref: "#/components/schemas/ReferralStatus" }
         urgency: { $ref: "#/components/schemas/Urgency" }
+        is_emergency_override: { type: boolean }
         weather_code: { $ref: "#/components/schemas/WeatherCode" }
         chief_complaint: { type: string, nullable: true }
         working_diagnosis: { type: string, nullable: true }
         icd10_code: { type: string, nullable: true }
+        clinical_completeness_pct: { type: integer, minimum: 0, maximum: 100 }
+        missing_fields_count: { type: integer, minimum: 0 }
         decision_at_device: { type: string, format: date-time }
         received_at_server: { type: string, format: date-time, nullable: true }
+    ReferralStatusHistory:
+      type: object
+      required: [id, from_status, to_status, actor_role, note, received_at_server]
+      properties:
+        id: { type: string, format: uuid }
+        from_status: { allOf: [{ $ref: "#/components/schemas/ReferralStatus" }], nullable: true }
+        to_status: { $ref: "#/components/schemas/ReferralStatus" }
+        actor_role: { allOf: [{ $ref: "#/components/schemas/Role" }], nullable: true }
+        note: { type: string, nullable: true }
+        received_at_server: { type: string, format: date-time }
+    ClinicalSummary:
+      type: object
+      required: [id, referral_id, summary, icd10_code, decision_at_device, received_at_server]
+      properties:
+        id: { type: string, format: uuid }
+        referral_id: { type: string, format: uuid }
+        summary: { type: string }
+        icd10_code: { type: string, nullable: true }
+        decision_at_device: { type: string, format: date-time }
+        received_at_server: { type: string, format: date-time, nullable: true }
+    ReferralDetail:
+      allOf:
+        - $ref: "#/components/schemas/ReferralSummary"
+        - type: object
+          required: [age_years, sex, vital_signs, treatments_given, referral_reason, clinical_notes, missing_fields_pending, clinical_completeness_pct, rejection_reason_code, rejection_alternative, rejection_note, confirmed_at, arrived_at, served_at, wait_time_minutes, clinical_summaries, status_history]
+          properties:
+            age_years: { type: integer, nullable: true }
+            sex: { type: string, enum: [L, P], nullable: true }
+            vital_signs: { type: string, nullable: true }
+            treatments_given: { type: string, nullable: true }
+            referral_reason: { type: string, nullable: true }
+            clinical_notes: { type: string, nullable: true }
+            missing_fields_pending:
+              type: array
+              items: { type: string }
+              description: Kode elemen 12-elemen yang belum lengkap (menyusul via supplement).
+            clinical_completeness_pct: { type: integer, minimum: 0, maximum: 100 }
+            rejection_reason_code: { allOf: [{ $ref: "#/components/schemas/RejectionReasonCode" }], nullable: true }
+            rejection_alternative: { type: string, nullable: true }
+            rejection_note: { type: string, nullable: true }
+            confirmed_at: { type: string, format: date-time, nullable: true }
+            arrived_at: { type: string, format: date-time, nullable: true }
+            served_at: { type: string, format: date-time, nullable: true }
+            wait_time_minutes: { type: integer, minimum: 0, nullable: true, description: Selisih decision_at_device (atau received_at_server bila jam perangkat meleset) ke served_at, di-clamp >= 0. }
+            clinical_summaries:
+              type: array
+              items: { $ref: "#/components/schemas/ClinicalSummary" }
+            status_history:
+              type: array
+              items: { $ref: "#/components/schemas/ReferralStatusHistory" }
     ReferralEnvelope:
       type: object
       required: [data]
       properties:
-        data: { $ref: "#/components/schemas/ReferralSummary" }
+        data: { $ref: "#/components/schemas/ReferralDetail" }
     ReferralPage:
       type: object
       required: [data, pagination]
@@ -533,9 +639,11 @@ components:
       type: object
       required: [status, decision_at_device]
       description: |
-        Bila status = REJECTED: rejection_reason_code dan rejection_alternative
-        wajib (BR-04); OTHER_WITH_NOTE juga wajib rejection_note. Menolak
-        rujukan GAWAT_DARURAT dilarang (F4, BR-03) -> 409 CONFLICT.
+        Transisi monotonik SENT -> CONFIRMED -> IN_TRANSIT -> ARRIVED -> SERVED;
+        CANCELLED hanya PUSKESMAS sebelum ARRIVED. Bila status = REJECTED:
+        rejection_reason_code dan rejection_alternative wajib (BR-04);
+        OTHER_WITH_NOTE juga wajib rejection_note. Menolak rujukan darurat
+        dilarang (F4, BR-03) -> 422 UNPROCESSABLE_ENTITY.
       properties:
         status: { $ref: "#/components/schemas/ReferralStatus" }
         rejection_reason_code: { $ref: "#/components/schemas/RejectionReasonCode" }
@@ -545,7 +653,7 @@ components:
     SupplementReferralRequest:
       type: object
       required: [decision_at_device]
-      description: "Supplement F4: minimal satu field klinis/demografi terisi."
+      description: "Supplement F4: minimal satu field kosong terisi; tidak boleh menimpa field yang sudah ada (409)."
       properties:
         age_years: { type: integer, minimum: 0, maximum: 130 }
         sex: { type: string, enum: [L, P] }
@@ -556,6 +664,47 @@ components:
         treatments_given: { type: string }
         referral_reason: { type: string }
         decision_at_device: { type: string, format: date-time }
+    ReferralOperationsEntry:
+      type: object
+      required: [referral_id, referral_code, status, urgency, is_emergency_override, rejection_reason_code, rejection_alternative, rejection_note, decision_at_device, received_at_server, last_event_at, events]
+      description: Hanya rujukan menuju faskes RS pemanggil (bukan audit global DINKES).
+      properties:
+        referral_id: { type: string, format: uuid }
+        referral_code: { type: string }
+        status: { $ref: "#/components/schemas/ReferralStatus" }
+        urgency: { $ref: "#/components/schemas/Urgency" }
+        is_emergency_override: { type: boolean }
+        rejection_reason_code: { allOf: [{ $ref: "#/components/schemas/RejectionReasonCode" }], nullable: true }
+        rejection_alternative: { type: string, nullable: true }
+        rejection_note: { type: string, nullable: true }
+        decision_at_device: { type: string, format: date-time }
+        received_at_server: { type: string, format: date-time, nullable: true }
+        last_event_at: { type: string, format: date-time }
+        events:
+          type: array
+          items: { $ref: "#/components/schemas/ReferralStatusHistory" }
+    ReferralOperationsPage:
+      type: object
+      required: [data, pagination]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/ReferralOperationsEntry" }
+        pagination: { $ref: "#/components/schemas/Pagination" }
+    ReferralCounts:
+      type: object
+      required: [today_total, perlu_dilengkapi, by_status]
+      properties:
+        today_total: { type: integer, minimum: 0 }
+        perlu_dilengkapi: { type: integer, minimum: 0 }
+        by_status:
+          type: object
+          additionalProperties: { type: integer, minimum: 0 }
+    ReferralCountsEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/ReferralCounts" }
     SyncPushItem:
       type: object
       required: [client_mutation_id, idempotency_key, entity_type, operation, entity_id, decision_at_device, payload]
@@ -921,12 +1070,19 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/IfNoneMatch"
       responses:
         "200":
-          description: Halaman fasilitas
+          description: Halaman fasilitas (header ETag + Cache-Control private)
+          headers:
+            ETag:
+              schema: { type: string }
+            Cache-Control:
+              schema: { type: string }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/FacilityPage" }
+        "304": { $ref: "#/components/responses/NotModified" }
         "401": { $ref: "#/components/responses/Unauthorized" }
   /api/v1/master/villages:
     get:
@@ -936,12 +1092,17 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/IfNoneMatch"
       responses:
         "200":
-          description: Halaman desa
+          description: Halaman desa (header ETag + Cache-Control private)
+          headers:
+            ETag:
+              schema: { type: string }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/VillagePage" }
+        "304": { $ref: "#/components/responses/NotModified" }
         "401": { $ref: "#/components/responses/Unauthorized" }
   /api/v1/master/icd10:
     get:
@@ -951,12 +1112,17 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/IfNoneMatch"
       responses:
         "200":
-          description: Halaman kode ICD-10
+          description: Halaman kode ICD-10 (header ETag + Cache-Control private)
+          headers:
+            ETag:
+              schema: { type: string }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Icd10Page" }
+        "304": { $ref: "#/components/responses/NotModified" }
         "401": { $ref: "#/components/responses/Unauthorized" }
   /api/v1/patients/match-check:
     post:
@@ -978,10 +1144,14 @@ paths:
               schema: { $ref: "#/components/schemas/MatchCheckEnvelope" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/v1/patients:
     post:
       tags: [Pasien]
       summary: Buat pasien (tanpa akun pasien; ID UUID dari klien)
+      description: |
+        Hanya PUSKESMAS/RS. NIK/kontak dienkripsi; respons selalu tersamar.
+        409 CONFLICT bila NIK sudah terdaftar pada pasien aktif.
       operationId: createPatient
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -998,21 +1168,27 @@ paths:
               schema: { $ref: "#/components/schemas/PatientEnvelope" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/IdempotencyConflict" }
   /api/v1/patients/{id}:
     get:
       tags: [Pasien]
-      summary: Ambil satu pasien
+      summary: Ambil satu pasien (PII tersamar)
+      description: |
+        PUSKESMAS/RS hanya bila pasien dalam cakupan faskesnya; DINKES untuk
+        audit terotorisasi. Setiap pembacaan tercatat PATIENT_VIEWED.
+        TRANSPORT selalu 403. Lintas faskes 403 netral + RBAC_FORBIDDEN.
       operationId: getPatient
       parameters:
         - $ref: "#/components/parameters/PatientId"
       responses:
         "200":
-          description: Pasien ditemukan
+          description: Pasien ditemukan (NIK/kontak tersamar)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PatientEnvelope" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
   /api/v1/patients/merge:
     post:
@@ -1034,7 +1210,9 @@ paths:
               schema: { $ref: "#/components/schemas/MergePatientEnvelope" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/v1/referrals:
     get:
       tags: [Rujukan]
@@ -1053,11 +1231,14 @@ paths:
           schema: { $ref: "#/components/schemas/Urgency" }
       responses:
         "200":
-          description: Halaman rujukan
+          description: |
+            Halaman rujukan terurut darurat (override/GAWAT_DARURAT) paling
+            atas, lalu urgensi, lalu decision_at_device terlama.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ReferralPage" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
     post:
       tags: [Rujukan]
       summary: Buat rujukan dari PUSKESMAS (normal lengkap / F4 darurat)
@@ -1077,8 +1258,41 @@ paths:
               schema: { $ref: "#/components/schemas/ReferralEnvelope" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/IdempotencyConflict" }
+  /api/v1/referrals/operations:
+    get:
+      tags: [Rujukan]
+      summary: Log penolakan & riwayat status untuk faskes RS sendiri
+      description: |
+        HANYA RS. Terbatas pada rujukan menuju faskes pemanggil; BUKAN
+        audit global DINKES (GET /audit-logs tetap DINKES saja).
+      operationId: listReferralOperations
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Halaman operasional faskes
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReferralOperationsPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/referrals/summary:
+    get:
+      tags: [Rujukan]
+      summary: Ringkasan beranda PUSKESMAS (hari ini & perlu dilengkapi)
+      operationId: getReferralSummary
+      responses:
+        "200":
+          description: Ringkasan rujukan faskes perujuk
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReferralCountsEnvelope" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/v1/referrals/{id}:
     get:
       tags: [Rujukan]
@@ -1093,6 +1307,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ReferralEnvelope" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
   /api/v1/referrals/{id}/status:
     patch:
@@ -1121,6 +1336,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/UnprocessableEntity" }
   /api/v1/referrals/{id}/supplement:
     patch:
       tags: [Rujukan]
@@ -1142,7 +1358,9 @@ paths:
               schema: { $ref: "#/components/schemas/ReferralEnvelope" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/v1/sync/push:
     post:
       tags: [Sinkronisasi]

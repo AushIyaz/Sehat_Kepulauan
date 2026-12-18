@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { LockKeyhole, LogOut } from "lucide-react";
-import type { Role } from "@sehatkepulauan/shared";
+import type { AuthUser, Role } from "@sehatkepulauan/shared";
 import { useAuth } from "../lib/authStore";
 import {
   APP_ROUTES,
@@ -10,18 +10,44 @@ import {
   type AppRouteId,
 } from "../routes/routes";
 import { RoleGuard, TidakBerhak } from "../routes/RoleGuard";
+import { LoadingLine } from "./ui";
 import { AuditOperasionalScreen } from "../features/dinkes/AuditOperasionalScreen";
 import { AdminDevicesScreen } from "../features/dinkes/AdminDevicesScreen";
 import { DashboardWilayahScreen } from "../features/dinkes/DashboardWilayahScreen";
-import { RujukanBaruScreen } from "../features/puskesmas/RujukanBaruScreen";
-import { AntreanRujukanScreen } from "../features/puskesmas/AntreanRujukanScreen";
-import { PasienTindakLanjutScreen } from "../features/puskesmas/PasienTindakLanjutScreen";
-import { RujukanMasukScreen } from "../features/rs/RujukanMasukScreen";
-import { KonsultasiMasukScreen } from "../features/rs/KonsultasiMasukScreen";
-import { RingkasanPulangScreen } from "../features/rs/RingkasanPulangScreen";
 import { TugasTransportScreen } from "../features/transport/TugasTransportScreen";
 import { RiwayatTransportScreen } from "../features/transport/RiwayatTransportScreen";
 import { PembaruanPosisiScreen } from "../features/transport/PembaruanPosisiScreen";
+
+// Layar berat di-code-split per peran agar bundle PUSKESMAS/RS tetap ringan
+// (tanpa library grafik; hanya React + lucide).
+const HomeScreen = lazy(() =>
+  import("../features/puskesmas/HomeScreen").then((m) => ({ default: m.HomeScreen })),
+);
+const ReferralFormScreen = lazy(() =>
+  import("../features/puskesmas/ReferralFormScreen").then((m) => ({
+    default: m.ReferralFormScreen,
+  })),
+);
+const ReferralTrackerScreen = lazy(() =>
+  import("../features/puskesmas/ReferralTrackerScreen").then((m) => ({
+    default: m.ReferralTrackerScreen,
+  })),
+);
+const IncomingQueueScreen = lazy(() =>
+  import("../features/rs/IncomingQueueScreen").then((m) => ({
+    default: m.IncomingQueueScreen,
+  })),
+);
+const ClinicalReviewScreen = lazy(() =>
+  import("../features/rs/ClinicalReviewScreen").then((m) => ({
+    default: m.ClinicalReviewScreen,
+  })),
+);
+const OperationsScreen = lazy(() =>
+  import("../features/rs/OperationsScreen").then((m) => ({
+    default: m.OperationsScreen,
+  })),
+);
 
 const ROLE_LABELS: Record<Role, string> = {
   PUSKESMAS: "Puskesmas",
@@ -30,32 +56,40 @@ const ROLE_LABELS: Record<Role, string> = {
   DINKES: "Dinas Kesehatan",
 };
 
-function ScreenForRoute({ route }: { route: AppRouteId }) {
+function ScreenForRoute({
+  route,
+  user,
+  onNavigate,
+}: {
+  route: AppRouteId;
+  user: AuthUser;
+  onNavigate: (route: AppRouteId) => void;
+}) {
   switch (route) {
-    case "dashboard-wilayah":
-      return <DashboardWilayahScreen />;
-    case "audit-log":
-      return <AuditOperasionalScreen />;
-    case "admin-devices":
-      return <AdminDevicesScreen />;
-    case "rujukan-baru":
-      return <RujukanBaruScreen />;
-    case "antrean-rujukan":
-      return <AntreanRujukanScreen />;
-    case "tindak-lanjut":
-      return <PasienTindakLanjutScreen />;
-    case "rujukan-masuk":
-      return <RujukanMasukScreen />;
-    case "konsultasi-masuk":
-      return <KonsultasiMasukScreen />;
-    case "ringkasan-pulang":
-      return <RingkasanPulangScreen />;
+    case "puskesmas-home":
+      return <HomeScreen user={user} onNavigate={onNavigate} />;
+    case "puskesmas-referral-form":
+      return <ReferralFormScreen user={user} onNavigate={onNavigate} />;
+    case "puskesmas-tracker":
+      return <ReferralTrackerScreen user={user} />;
+    case "rs-incoming":
+      return <IncomingQueueScreen user={user} />;
+    case "rs-clinical":
+      return <ClinicalReviewScreen user={user} />;
+    case "rs-operations":
+      return <OperationsScreen user={user} />;
     case "tugas-transport":
       return <TugasTransportScreen />;
     case "riwayat-transport":
       return <RiwayatTransportScreen />;
     case "posisi-transport":
       return <PembaruanPosisiScreen />;
+    case "dashboard-wilayah":
+      return <DashboardWilayahScreen />;
+    case "audit-log":
+      return <AuditOperasionalScreen />;
+    case "admin-devices":
+      return <AdminDevicesScreen />;
   }
 }
 
@@ -78,22 +112,23 @@ export function AppShell() {
   }, [role, activeRoute]);
 
   const routes = allowedRoutes(role);
+  if (!user) return <TidakBerhak />;
 
   return (
     <div className="min-h-screen bg-slate-50">
       <header className="border-b border-teal-100 bg-white">
-        <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center gap-3 px-4 py-3">
+        <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-3 px-4 py-3">
           <div className="mr-auto">
             <h1 className="text-lg font-bold text-teal-800">SehatKepulauan</h1>
             <p className="text-xs text-slate-500">
-              {user ? `${user.username} · ${ROLE_LABELS[user.role]}` : "Sesi aktif"} ·
-              perangkat {deviceId.slice(0, 8)}
+              {user.username} · {ROLE_LABELS[user.role]} · perangkat{" "}
+              {deviceId.slice(0, 8)}
             </p>
           </div>
           <button
             type="button"
             onClick={lockNow}
-            className="flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
+            className="flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
           >
             <LockKeyhole aria-hidden size={16} />
             Kunci
@@ -101,7 +136,7 @@ export function AppShell() {
           <button
             type="button"
             onClick={() => void logout()}
-            className="flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
+            className="flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
           >
             <LogOut aria-hidden size={16} />
             Keluar
@@ -109,7 +144,7 @@ export function AppShell() {
         </div>
       </header>
 
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-4 py-5 md:flex-row">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-5 md:flex-row">
         <nav aria-label="Menu utama" className="md:w-56 md:shrink-0">
           <ul className="flex flex-wrap gap-1 md:flex-col">
             {routes.map((route) => (
@@ -118,7 +153,7 @@ export function AppShell() {
                   type="button"
                   aria-current={activeRoute === route ? "page" : undefined}
                   onClick={() => setActiveRoute(route)}
-                  className={`w-full rounded-lg px-3 py-2 text-left text-sm ${
+                  className={`min-h-11 w-full rounded-lg px-3 py-2 text-left text-sm ${
                     activeRoute === route
                       ? "bg-teal-700 font-semibold text-white"
                       : "text-slate-700 hover:bg-teal-50"
@@ -134,7 +169,13 @@ export function AppShell() {
         <main className="min-w-0 flex-1">
           {activeRoute ? (
             <RoleGuard role={role} route={activeRoute}>
-              <ScreenForRoute route={activeRoute} />
+              <Suspense fallback={<LoadingLine text="Memuat layar…" />}>
+                <ScreenForRoute
+                  route={activeRoute}
+                  user={user}
+                  onNavigate={setActiveRoute}
+                />
+              </Suspense>
             </RoleGuard>
           ) : (
             <TidakBerhak />

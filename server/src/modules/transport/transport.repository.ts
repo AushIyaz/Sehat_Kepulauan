@@ -29,7 +29,9 @@ export async function listTransportAssignmentRows(options: {
     )
     .join("facilities as ff", "ff.id", "r.from_facility_id")
     .join("facilities as tf", "tf.id", "r.to_facility_id")
-    .whereIn("r.status", ["SENT", "CONFIRMED", "IN_TRANSIT"]);
+    // Hanya rujukan yang SUDAH dikonfirmasi RS; proyeksi kolom eksplisit
+    // non-klinis di atas (tanpa SELECT *).
+    .where("r.status", "CONFIRMED");
   if (options.cursor) {
     query.whereRaw("(r.created_at, r.id) < (?, ?)", [
       options.cursor.createdAt,

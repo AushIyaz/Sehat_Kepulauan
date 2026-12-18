@@ -40,6 +40,7 @@ const minimalEmergencyReferral = {
   from_facility_code: "PKM-MLK-01",
   to_facility_code: "RSU-MLK-01",
   urgency: "GAWAT_DARURAT",
+  is_emergency_override: true,
   decision_at_device: decision,
 } as const;
 
@@ -69,6 +70,13 @@ describe("skema bersama (Gate 0)", () => {
     expect(
       createReferralSchema.parse(minimalEmergencyReferral).urgency,
     ).toBe("GAWAT_DARURAT");
+
+    // GAWAT_DARURAT tanpa toggle override eksplisit tetap wajib lengkap.
+    const { is_emergency_override: _flag, ...emergencyTanpaToggle } =
+      minimalEmergencyReferral;
+    expect(() =>
+      createReferralSchema.parse(emergencyTanpaToggle),
+    ).toThrow();
 
     // Darurat tetap gagal bila elemen override wajib tidak ada.
     const { to_facility_code: _to, ...emergencyTanpaTujuan } =

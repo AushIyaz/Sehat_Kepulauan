@@ -22,7 +22,7 @@ export function LockScreen() {
       await unlock(password);
       setPassword("");
     } catch (err) {
-      setError(pesanGalat(err));
+      setError(pesanGalat(err, "login"));
     } finally {
       setBusy(false);
     }

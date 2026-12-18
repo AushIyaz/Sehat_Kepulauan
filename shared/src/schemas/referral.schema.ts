@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   REFERRAL_STATUSES,
   REJECTION_REASON_CODES,
+  ROLES,
   URGENCIES,
   WEATHER_CODES,
 } from "../enums.js";
@@ -37,6 +38,11 @@ export const createReferralSchema = z
     from_facility_code: facilityCodeSchema,
     to_facility_code: facilityCodeSchema,
     urgency: z.enum(URGENCIES),
+    /**
+     * F4 "Kirim Dulu, Data Menyusul" (BR-03). Hanya boleh true bila
+     * urgency GAWAT_DARURAT; elemen non-vital boleh kosong dan menyusul.
+     */
+    is_emergency_override: z.boolean().default(false),
     age_years: z.number().int().min(0).max(130).optional(),
     sex: z.enum(["L", "P"]).optional(),
     chief_complaint: optionalClinicalText(2000),
@@ -61,9 +67,19 @@ export const createReferralSchema = z
           "Fasilitas tujuan tidak boleh sama dengan fasilitas perujuk.",
       });
     }
+    if (value.is_emergency_override && value.urgency !== "GAWAT_DARURAT") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["urgency"],
+        message:
+          "Mode darurat (kirim dulu, data menyusul) hanya untuk urgensi GAWAT_DARURAT.",
+      });
+    }
+    // Bypass 12 elemen hanya dengan toggle darurat eksplisit; GAWAT_DARURAT
+    // tanpa override tetap wajib lengkap.
     for (const issue of checkMinimumDataset(
       value as unknown as Record<string, unknown>,
-      value.urgency,
+      value.is_emergency_override ? "GAWAT_DARURAT" : "RUTIN",
     )) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -187,16 +203,102 @@ export type SupplementReferralInput = z.infer<typeof supplementReferralSchema>;
 
 export const referralSummarySchema = z.object({
   id: z.string().uuid(),
+  referral_code: z.string(),
   patient_id: z.string().uuid(),
   from_facility_code: z.string(),
   to_facility_code: z.string(),
   status: z.enum(REFERRAL_STATUSES),
   urgency: z.enum(URGENCIES),
+  is_emergency_override: z.boolean(),
   weather_code: z.enum(WEATHER_CODES),
   chief_complaint: z.string().nullable(),
   working_diagnosis: z.string().nullable(),
   icd10_code: z.string().nullable(),
+  clinical_completeness_pct: z.number().int().min(0).max(100),
+  missing_fields_count: z.number().int().min(0),
   decision_at_device: z.string().datetime({ offset: true }),
   received_at_server: z.string().datetime({ offset: true }).nullable(),
 });
 export type ReferralSummary = z.infer<typeof referralSummarySchema>;
+
+/** Riwayat transisi status (append per perubahan, untuk OperationsScreen). */
+export const referralStatusHistorySchema = z.object({
+  id: z.string().uuid(),
+  from_status: z.enum(REFERRAL_STATUSES).nullable(),
+  to_status: z.enum(REFERRAL_STATUSES),
+  actor_role: z.enum(ROLES).nullable(),
+  note: z.string().nullable(),
+  received_at_server: z.string().datetime({ offset: true }),
+});
+export type ReferralStatusHistory = z.infer<typeof referralStatusHistorySchema>;
+
+/** Ringkasan klinis tersimpan (clinical_summaries). */
+export const clinicalSummarySchema = z.object({
+  id: z.string().uuid(),
+  referral_id: z.string().uuid(),
+  summary: z.string(),
+  icd10_code: z.string().nullable(),
+  decision_at_device: z.string().datetime({ offset: true }),
+  received_at_server: z.string().datetime({ offset: true }).nullable(),
+});
+export type ClinicalSummary = z.infer<typeof clinicalSummarySchema>;
+
+/** Detail rujukan lengkap + kelengkapan + riwayat. */
+export const referralDetailSchema = referralSummarySchema.extend({
+  age_years: z.number().int().min(0).max(130).nullable(),
+  sex: z.enum(["L", "P"]).nullable(),
+  vital_signs: z.string().nullable(),
+  treatments_given: z.string().nullable(),
+  referral_reason: z.string().nullable(),
+  clinical_notes: z.string().nullable(),
+  missing_fields_pending: z.array(z.string()),
+  clinical_completeness_pct: z.number().int().min(0).max(100),
+  rejection_reason_code: z.enum(REJECTION_REASON_CODES).nullable(),
+  rejection_alternative: z.string().nullable(),
+  rejection_note: z.string().nullable(),
+  confirmed_at: z.string().datetime({ offset: true }).nullable(),
+  arrived_at: z.string().datetime({ offset: true }).nullable(),
+  served_at: z.string().datetime({ offset: true }).nullable(),
+  /** Selisih menit dari decision_at_device (atau received_at_server bila jam
+   * perangkat meleset) ke served_at; selalu >= 0. */
+  wait_time_minutes: z.number().int().min(0).nullable(),
+  clinical_summaries: z.array(clinicalSummarySchema),
+  status_history: z.array(referralStatusHistorySchema),
+});
+export type ReferralDetail = z.infer<typeof referralDetailSchema>;
+
+/** Satu baris OperationsScreen RS: penolakan + riwayat status faskes sendiri. */
+export const referralOperationsEntrySchema = z.object({
+  referral_id: z.string().uuid(),
+  referral_code: z.string(),
+  status: z.enum(REFERRAL_STATUSES),
+  urgency: z.enum(URGENCIES),
+  is_emergency_override: z.boolean(),
+  rejection_reason_code: z.enum(REJECTION_REASON_CODES).nullable(),
+  rejection_alternative: z.string().nullable(),
+  rejection_note: z.string().nullable(),
+  decision_at_device: z.string().datetime({ offset: true }),
+  received_at_server: z.string().datetime({ offset: true }).nullable(),
+  last_event_at: z.string().datetime({ offset: true }),
+  events: z.array(referralStatusHistorySchema),
+});
+export type ReferralOperationsEntry = z.infer<
+  typeof referralOperationsEntrySchema
+>;
+
+/** Filter daftar rujukan (paginasi kursor). */
+export const referralListQuerySchema = z.object({
+  cursor: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+  status: z.enum(REFERRAL_STATUSES).optional(),
+  urgency: z.enum(URGENCIES).optional(),
+});
+export type ReferralListQuery = z.infer<typeof referralListQuerySchema>;
+
+/** Ringkasan beranda PUSKESMAS (hari ini + perlu dilengkapi). */
+export const referralCountsSchema = z.object({
+  today_total: z.number().int().min(0),
+  perlu_dilengkapi: z.number().int().min(0),
+  by_status: z.record(z.string(), z.number().int().min(0)),
+});
+export type ReferralCounts = z.infer<typeof referralCountsSchema>;

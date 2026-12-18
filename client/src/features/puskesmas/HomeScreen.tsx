@@ -1,0 +1,131 @@
+import { useEffect, useState } from "react";
+import {
+  CalendarClock,
+  ClipboardPlus,
+  CloudOff,
+  Inbox,
+  ListChecks,
+  TriangleAlert,
+} from "lucide-react";
+import type { AuthUser, ReferralCounts } from "@sehatkepulauan/shared";
+import type { AppRouteId } from "../../routes/routes";
+import { authClient } from "../../lib/api";
+import { pesanGalat } from "../../lib/pesan";
+import { Card, ErrorAlert, LoadingLine } from "../../components/ui";
+
+/**
+ * Beranda PUSKESMAS: ringkasan rujukan hari ini, indikator perlu
+ * dilengkapi, dan placeholder antrean sinkronisasi/tindak lanjut 14 hari.
+ */
+export function HomeScreen({
+  user,
+  onNavigate,
+}: {
+  user: AuthUser;
+  onNavigate: (route: AppRouteId) => void;
+}) {
+  const [counts, setCounts] = useState<ReferralCounts | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    authClient
+      .request<ReferralCounts>("/referrals/summary")
+      .then((data) => {
+        if (!cancelled) setCounts(data);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(pesanGalat(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return (
+    <div className="space-y-4">
+      <Card
+        title={`Selamat datang, ${user.username}`}
+        description="Ringkasan rujukan dari fasilitas Anda hari ini."
+      >
+        <ErrorAlert message={error} />
+        {counts ? (
+          <div className="mt-4 grid grid-cols-2 gap-3">
+            <div className="rounded-xl bg-teal-50 p-4">
+              <p className="text-xs text-teal-700">Rujukan hari ini</p>
+              <p className="text-2xl font-bold text-teal-900">{counts.today_total}</p>
+            </div>
+            <div
+              className={`rounded-xl p-4 ${
+                counts.perlu_dilengkapi > 0 ? "bg-rose-50" : "bg-slate-50"
+              }`}
+            >
+              <p className="flex items-center gap-1 text-xs text-rose-700">
+                <TriangleAlert aria-hidden size={14} />
+                Perlu dilengkapi
+              </p>
+              <p className="text-2xl font-bold text-rose-800">
+                {counts.perlu_dilengkapi}
+              </p>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-4">
+            <LoadingLine />
+          </div>
+        )}
+
+        <div className="mt-4 grid gap-2 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => onNavigate("puskesmas-referral-form")}
+            className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-3 font-semibold text-white hover:bg-teal-800"
+          >
+            <ClipboardPlus aria-hidden size={18} />
+            Buat Rujukan Baru
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate("puskesmas-tracker")}
+            className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-teal-200 px-4 py-3 font-semibold text-teal-800 hover:bg-teal-50"
+          >
+            <ListChecks aria-hidden size={18} />
+            Lihat Pelacak Rujukan
+          </button>
+        </div>
+      </Card>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Card title="Antrean sinkronisasi" description="Slot Iterasi 2">
+          <p className="mt-3 flex items-start gap-2 text-sm text-slate-500">
+            <CloudOff aria-hidden size={18} className="mt-0.5 shrink-0" />
+            Antrean store-and-forward &ge; 72 jam tampil di sini setelah modul
+            sinkronisasi aktif.
+          </p>
+        </Card>
+        <Card title="Tindak lanjut 14 hari" description="Slot Iterasi 2">
+          <p className="mt-3 flex items-start gap-2 text-sm text-slate-500">
+            <CalendarClock aria-hidden size={18} className="mt-0.5 shrink-0" />
+            Daftar tindak lanjut pasien 14 hari terakhir menyusul.
+          </p>
+        </Card>
+      </div>
+
+      <Card title="Status rujukan" description="Jumlah per status hari ini">
+        {counts ? (
+          <ul className="mt-3 flex flex-wrap gap-2 text-sm">
+            {Object.entries(counts.by_status).map(([status, count]) => (
+              <li key={status} className="rounded-full bg-slate-100 px-3 py-1">
+                <Inbox aria-hidden size={12} className="mr-1 inline" />
+                {status}: <strong>{count}</strong>
+              </li>
+            ))}
+            {Object.keys(counts.by_status).length === 0 ? (
+              <li className="text-slate-500">Belum ada rujukan hari ini.</li>
+            ) : null}
+          </ul>
+        ) : null}
+      </Card>
+    </div>
+  );
+}

@@ -5,6 +5,10 @@ import knex, { type Knex } from "knex";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { env as baseEnv } from "../../config/env.js";
+import {
+  createIsolatedTestDb,
+  type IsolatedTestDb,
+} from "../../test/isolatedDb.js";
 import { hashPassword } from "./crypto.js";
 import { currentTotpCode } from "./totp.js";
 
@@ -19,8 +23,8 @@ import { currentTotpCode } from "./totp.js";
 let app: Express;
 let testDb: Knex;
 let baseDb: Knex;
+let isolatedDb: IsolatedTestDb | undefined;
 let dbAvailable = false;
-let testDbName = "";
 const issuedSecrets: string[] = [];
 
 interface TestUser {
@@ -42,16 +46,6 @@ function baseConnection(): NonNullable<Knex.Config["connection"]> {
         password: baseEnv.PGPASSWORD,
         database: baseEnv.PGDATABASE,
       };
-}
-
-function testDatabaseUrl(): string {
-  if (baseEnv.DATABASE_URL) {
-    const url = new URL(baseEnv.DATABASE_URL);
-    url.pathname = `/${testDbName}`;
-    return url.toString();
-  }
-  const password = encodeURIComponent(baseEnv.PGPASSWORD);
-  return `postgres://${baseEnv.PGUSER}:${password}@${baseEnv.PGHOST}:${baseEnv.PGPORT}/${testDbName}`;
 }
 
 async function createUser(
@@ -162,11 +156,10 @@ beforeAll(async () => {
     return;
   }
 
-  testDbName = `sehat_f8_test_${randomBytes(4).toString("hex")}`;
-  await baseDb.raw(`CREATE DATABASE "${testDbName}"`);
-
-  const testUrl = testDatabaseUrl();
-  process.env.DATABASE_URL = testUrl;
+  // Schema unik di DB aktif (bukan CREATE DATABASE): tetap terisolasi dari
+  // seed dev dan dibersihkan DROP SCHEMA CASCADE di afterAll.
+  isolatedDb = await createIsolatedTestDb("test_f8");
+  process.env.DATABASE_URL = isolatedDb.databaseUrl;
   process.env.JWT_SECRET = randomBytes(48).toString("base64url");
   process.env.MFA_ENCRYPTION_KEY = randomBytes(32).toString("hex");
   process.env.DPIA_APPROVED = "false";
@@ -218,7 +211,8 @@ beforeAll(async () => {
       patient_id: patientId,
       from_facility_id: facilityA.id,
       to_facility_id: facilityB.id,
-      status: "IN_TRANSIT",
+      // Assignments hanya menampilkan rujukan yang sudah dikonfirmasi RS.
+      status: "CONFIRMED",
       urgency: "MENDESAK",
       weather_code: "HIGH_WAVE_BMKG",
       decision_at_device: new Date("2026-01-02T08:00:00+09:00"),
@@ -230,7 +224,7 @@ beforeAll(async () => {
 afterAll(async () => {
   if (!dbAvailable) return;
   await testDb?.destroy().catch(() => undefined);
-  await baseDb.raw(`DROP DATABASE IF EXISTS "${testDbName}"`).catch(() => undefined);
+  await isolatedDb?.cleanup();
   await baseDb.destroy().catch(() => undefined);
 });
 

@@ -21,7 +21,7 @@ export function MfaChallengePage() {
       await verifyMfa(code.trim());
       setCode("");
     } catch (err) {
-      setError(pesanGalat(err));
+      setError(pesanGalat(err, "mfa"));
     } finally {
       setBusy(false);
     }

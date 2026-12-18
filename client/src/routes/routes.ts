@@ -3,22 +3,23 @@ import type { Role } from "@sehatkepulauan/shared";
 /**
  * Registri rute aplikasi + peran yang boleh membukanya.
  * Default-deny: rute yang tidak terdaftar TIDAK boleh diakses siapa pun.
+ * Maksimal 3 layar utama per peran (di luar Login/MFA/Lock).
  * Ini hanya lapisan UX; RBAC backend (requireAuth/requireRole) tetap
  * sumber kebenaran utama.
  */
 export const APP_ROUTES = {
-  "dashboard-wilayah": { label: "Dashboard Wilayah", roles: ["DINKES"] },
-  "audit-log": { label: "Audit Log", roles: ["DINKES"] },
-  "admin-devices": { label: "Manajemen Perangkat", roles: ["DINKES"] },
-  "rujukan-baru": { label: "Rujukan Baru", roles: ["PUSKESMAS"] },
-  "antrean-rujukan": { label: "Antrean Rujukan", roles: ["PUSKESMAS"] },
-  "tindak-lanjut": { label: "Tindak Lanjut", roles: ["PUSKESMAS"] },
-  "rujukan-masuk": { label: "Rujukan Masuk", roles: ["RS"] },
-  "konsultasi-masuk": { label: "Konsultasi Masuk", roles: ["RS"] },
-  "ringkasan-pulang": { label: "Ringkasan Pulang", roles: ["RS"] },
+  "puskesmas-home": { label: "Beranda", roles: ["PUSKESMAS"] },
+  "puskesmas-referral-form": { label: "Rujukan Baru", roles: ["PUSKESMAS"] },
+  "puskesmas-tracker": { label: "Pelacak Rujukan", roles: ["PUSKESMAS"] },
+  "rs-incoming": { label: "Antrean Masuk", roles: ["RS"] },
+  "rs-clinical": { label: "Telaah Klinis", roles: ["RS"] },
+  "rs-operations": { label: "Operasional", roles: ["RS"] },
   "tugas-transport": { label: "Tugas Transport", roles: ["TRANSPORT"] },
   "riwayat-transport": { label: "Riwayat Transport", roles: ["TRANSPORT"] },
   "posisi-transport": { label: "Pembaruan Posisi", roles: ["TRANSPORT"] },
+  "dashboard-wilayah": { label: "Dashboard Wilayah", roles: ["DINKES"] },
+  "audit-log": { label: "Audit Log", roles: ["DINKES"] },
+  "admin-devices": { label: "Manajemen Perangkat", roles: ["DINKES"] },
 } as const satisfies Record<string, { label: string; roles: readonly Role[] }>;
 
 export type AppRouteId = keyof typeof APP_ROUTES;

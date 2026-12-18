@@ -7,6 +7,8 @@ import { healthRouter } from "./modules/health/health.routes.js";
 import { referralsRouter } from "./modules/referrals/referrals.routes.js";
 import { transportAssignmentsRouter, transportRouter } from "./modules/transport/transport.routes.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
+import { masterRouter } from "./modules/master/master.routes.js";
+import { patientsRouter } from "./modules/patients/patients.routes.js";
 import { auditRouter } from "./modules/audit/audit.routes.js";
 import { followUpsRouter } from "./modules/followUps/followUps.routes.js";
 import { consultationsRouter } from "./modules/consultations/consultations.routes.js";
@@ -26,6 +28,8 @@ export function createApp(): Express {
 
   app.use("/api/v1/health", healthRouter);
   app.use("/api/v1", authRouter);
+  app.use("/api/v1/master", masterRouter);
+  app.use("/api/v1/patients", patientsRouter);
   app.use("/api/v1/audit-logs", auditRouter);
   app.use("/api/v1/transport", transportAssignmentsRouter);
   app.use("/api/v1/referrals", referralsRouter);

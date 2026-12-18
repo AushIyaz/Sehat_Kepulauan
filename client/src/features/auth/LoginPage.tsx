@@ -26,7 +26,7 @@ export function LoginPage() {
       await login(username.trim(), password);
       setPassword("");
     } catch (err) {
-      setError(pesanGalat(err));
+      setError(pesanGalat(err, "login"));
     } finally {
       setBusy(false);
     }

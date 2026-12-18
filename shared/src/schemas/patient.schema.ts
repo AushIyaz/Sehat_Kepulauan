@@ -2,55 +2,115 @@ import { z } from "zod";
 
 /**
  * Pasien tanpa akun/login (AGENTS.md §2). Selama development HANYA data
- * sintetis; jangan tambahkan NIK/kontak nyata ke schema ini tanpa DPIA
- * (BR-08). `id` adalah UUID yang dibuat sisi klien agar relasi offline
- * tetap valid sebelum sinkronisasi (ADR-001).
+ * sintetis; NIK/kontak nyata tidak boleh di-commit (BR-08).
+ * `id` adalah UUID buatan klien agar relasi offline tetap valid
+ * sebelum sinkronisasi (ADR-001).
  */
+
+const nikSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{16}$/, "NIK harus 16 digit angka.");
+const contactSchema = z.string().trim().min(6).max(64);
+const dateOnlySchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Tanggal harus berformat YYYY-MM-DD.");
+const fullNameSchema = z.string().trim().min(2).max(200);
+const sexSchema = z.enum(["L", "P"]);
+
+/** Ringkasan pasien yang AMAN ditampilkan: PII selalu tersamar. */
 export const patientSummarySchema = z.object({
   id: z.string().uuid(),
-  /** Kode lokal sintetis, cth. SYN-PKM-MLK-01-0001 — bukan NIK. */
   synthetic_code: z.string().min(1),
+  full_name: z.string().nullable(),
   age_years: z.number().int().min(0).max(130).nullable(),
-  sex: z.enum(["L", "P"]).nullable(),
+  birth_date: dateOnlySchema.nullable(),
+  sex: sexSchema.nullable(),
   village_code: z.string().nullable(),
+  is_temp_id: z.boolean(),
+  nik_masked: z.string().nullable(),
+  contact_masked: z.string().nullable(),
+  /** Skor & alasan kemiripan hanya pada respons match-check. */
+  match_score: z.number().min(0).max(1).optional(),
+  match_reasons: z.array(z.string()).optional(),
 });
 export type PatientSummary = z.infer<typeof patientSummarySchema>;
 
-export const createPatientSchema = z.object({
-  /** UUID dibuat klien (offline-first), bukan auto-increment server. */
-  patient_id: z.string().uuid(),
-  synthetic_code: z.string().trim().min(3).max(64),
-  age_years: z.number().int().min(0).max(130).optional(),
-  sex: z.enum(["L", "P"]).optional(),
-  village_code: z.string().max(64).optional(),
+/** Detail pasien: field administratif, TANPA NIK/kontak mentah. */
+export const patientDetailSchema = patientSummarySchema.extend({
+  origin_facility_code: z.string().nullable(),
+  merged_into_id: z.string().uuid().nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
 });
+export type PatientDetail = z.infer<typeof patientDetailSchema>;
+
+export const createPatientSchema = z
+  .object({
+    /** UUID dibuat klien (offline-first), bukan auto-increment server. */
+    patient_id: z.string().uuid(),
+    /** Opsional: server membuat kode sintetis bila tidak dikirim. */
+    synthetic_code: z.string().trim().min(3).max(64).optional(),
+    full_name: fullNameSchema,
+    /** Dienkripsi AES-256-GCM di server; hash HMAC untuk pencocokan. */
+    nik: nikSchema.optional(),
+    contact: contactSchema.optional(),
+    birth_date: dateOnlySchema.optional(),
+    age_years: z.number().int().min(0).max(130).optional(),
+    sex: sexSchema.optional(),
+    village_code: z.string().max(64).optional(),
+    /** ID sementara: dipakai saat pasien gawat belum membawa NIK. */
+    temp_id_flag: z.boolean().default(false),
+    decision_at_device: z.string().datetime({ offset: true }),
+  })
+  .superRefine((value, ctx) => {
+    if (value.temp_id_flag && value.nik) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["nik"],
+        message: "ID sementara tidak boleh disertai NIK; lengkapi identitas setelah stabil.",
+      });
+    }
+    if (
+      !value.temp_id_flag &&
+      !value.nik &&
+      value.birth_date === undefined &&
+      value.age_years === undefined
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["nik"],
+        message:
+          "Isi NIK, atau tanggal lahir/perkiraan usia, atau aktifkan ID sementara.",
+      });
+    }
+  });
 export type CreatePatientInput = z.infer<typeof createPatientSchema>;
 
 /**
- * Cek kecocokan sebelum membuat pasien baru (antiduplikasi lokal).
- * Minimal `synthetic_code`, atau kombinasi usia + jenis kelamin + desa.
+ * Cek kecocokan sebelum membuat pasien baru (antiduplikasi, US-PKM-01).
+ * Dua faktor: NIK (bila ada) dan kemiripan nama + tanggal lahir/usia + desa.
  */
 export const matchCheckRequestSchema = z
   .object({
-    synthetic_code: z.string().trim().min(1).max(64).optional(),
+    full_name: fullNameSchema,
+    nik: nikSchema.optional(),
+    birth_date: dateOnlySchema.optional(),
     age_years: z.number().int().min(0).max(130).optional(),
-    sex: z.enum(["L", "P"]).optional(),
+    sex: sexSchema.optional(),
     village_code: z.string().max(64).optional(),
+    exclude_patient_id: z.string().uuid().optional(),
   })
   .refine(
-    (v) =>
-      v.synthetic_code !== undefined ||
-      (v.age_years !== undefined &&
-        v.sex !== undefined &&
-        v.village_code !== undefined),
+    (v) => v.nik !== undefined || v.birth_date !== undefined || v.age_years !== undefined,
     {
-      message:
-        "Isi synthetic_code, atau kombinasi usia, jenis kelamin, dan desa.",
+      message: "Isi NIK atau tanggal lahir/perkiraan usia untuk pencocokan.",
+      path: ["nik"],
     },
   );
 export type MatchCheckRequest = z.infer<typeof matchCheckRequestSchema>;
 
-/** Respons match-check: kandidat duplikat yang sudah ada (boleh kosong). */
+/** Respons match-check: kandidat duplikat terurut skor (boleh kosong). */
 export const matchCheckResponseSchema = z.object({
   candidates: z.array(patientSummarySchema),
 });
