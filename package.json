@@ -1,0 +1,23 @@
+{
+  "name": "sehatkepulauan",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sistem Jejaring Rujukan, Konsultasi Jarak Jauh, dan Tindak Lanjut Pasien Wilayah Kepulauan",
+  "type": "module",
+  "engines": {
+    "node": ">=22",
+    "npm": ">=10"
+  },
+  "workspaces": [
+    "shared",
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@sehatkepulauan/shared && npm run build --workspace=@sehatkepulauan/server && npm run build --workspace=@sehatkepulauan/client",
+    "typecheck": "npm run build --workspace=@sehatkepulauan/shared && npm run typecheck --workspace=@sehatkepulauan/shared && npm run typecheck --workspace=@sehatkepulauan/client && npm run typecheck --workspace=@sehatkepulauan/server",
+    "test": "npm run test --workspaces --if-present",
+    "dev:client": "npm run dev --workspace=@sehatkepulauan/client",
+    "dev:server": "npm run dev --workspace=@sehatkepulauan/server"
+  }
+}

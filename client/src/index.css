@@ -1,0 +1,6 @@
+@import "tailwindcss";
+
+/* Tailwind CSS v4: konfigurasi via CSS-first (tanpa tailwind.config.js). */
+@theme {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}

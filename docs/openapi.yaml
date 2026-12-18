@@ -1,0 +1,1076 @@
+openapi: 3.1.0
+info:
+  title: SehatKepulauan API
+  version: 0.1.0
+  description: |
+    Kontrak API Gate 0 Teknis — endpoint Iterasi 1 dikunci di sini
+    (implementasi service menyusul per fitur). Endpoint Iterasi 2/3
+    yang sudah ada sebagai stub scaffolding ditandai stub.
+
+    Aturan global: payload ≤ 50 KB; kompresi Brotli/Gzip; paginasi
+    kursor untuk semua daftar; header Idempotency-Key wajib pada
+    semua mutasi POST/PATCH; cap waktu decision_at_device (klien)
+    terpisah dari received_at_server (server, BR-05); envelope sukses
+    { data, meta? } / { data, pagination }, envelope error
+    { error: { code, message, details? } }; antarmuka dan pesan
+    error 100% Bahasa Indonesia.
+servers:
+  - url: http://localhost:3000
+    description: Pengembangan lokal
+tags:
+  - name: Kesehatan
+  - name: Autentikasi
+  - name: Admin
+  - name: Master
+  - name: Pasien
+  - name: Rujukan
+  - name: Sinkronisasi
+  - name: Transport
+  - name: Tindak Lanjut (Iterasi 3)
+  - name: Konsultasi (Iterasi 2)
+  - name: Migrasi F10 (Iterasi 3)
+security:
+  - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access token JWT (TTL 15 menit, ADR-001).
+  parameters:
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      schema: { type: string }
+      description: Kursor opaque dari respons sebelumnya (paginasi kursor).
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, minLength: 8, maxLength: 128 }
+      description: Wajib untuk semua mutasi POST/PATCH (retry offline aman).
+    PatientId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ReferralId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    DeviceId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+      description: device_id perangkat dari klien (UUID), bukan id baris server.
+  responses:
+    BadRequest:
+      description: Validasi gagal (VALIDATION_ERROR) — termasuk Idempotency-Key tidak valid
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Belum terautentikasi / kredensial salah / MFA gagal (UNAUTHORIZED)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    MfaRequired:
+      description: Sesi menunggu verifikasi MFA (MFA_REQUIRED)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Peran tidak berhak (FORBIDDEN)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    DeviceRevoked:
+      description: Perangkat telah dicabut admin (DEVICE_REVOKED)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Data tidak ditemukan (NOT_FOUND)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: Konflik status/data atau aturan bisnis (CONFLICT)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    IdempotencyConflict:
+      description: Idempotency-Key sama dengan payload berbeda (IDEMPOTENCY_CONFLICT)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    PreDpiaBlocked:
+      description: Terblokir gerbang DPIA, dpia_approved = false (PRE_DPIA_BLOCKED, BR-08)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Stub:
+      description: Belum diimplementasikan (stub iterasi; NOT_IMPLEMENTED)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    StubList:
+      description: Daftar kosong bertanda stub (envelope data + pagination)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/StubList" }
+  schemas:
+    Pagination:
+      type: object
+      required: [nextCursor, hasMore, limit]
+      properties:
+        nextCursor: { type: string, nullable: true }
+        hasMore: { type: boolean }
+        limit: { type: integer, minimum: 1, maximum: 50 }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [VALIDATION_ERROR, UNAUTHORIZED, MFA_REQUIRED, DEVICE_REVOKED, FORBIDDEN, IDEMPOTENCY_CONFLICT, CONFLICT, PRE_DPIA_BLOCKED, NOT_FOUND, INTERNAL_ERROR, NOT_IMPLEMENTED]
+            message: { type: string }
+            details: { description: Rincian opsional (mis. isu validasi per field) }
+    StubList:
+      type: object
+      required: [data, pagination]
+      properties:
+        data:
+          type: array
+          items: { type: object }
+        pagination:
+          $ref: "#/components/schemas/Pagination"
+    Role:
+      type: string
+      enum: [PUSKESMAS, RS, TRANSPORT, DINKES]
+    ReferralStatus:
+      type: string
+      enum: [DRAFT_LOCAL, PENDING_SYNC, SENT, CONFIRMED, REJECTED, IN_TRANSIT, ARRIVED, SERVED, CANCELLED]
+    Urgency:
+      type: string
+      enum: [GAWAT_DARURAT, MENDESAK, RUTIN]
+    WeatherCode:
+      type: string
+      enum: [NORMAL, HIGH_WAVE_BMKG, EXTREME_WEATHER, OTHER]
+    RejectionReasonCode:
+      type: string
+      enum: [BED_FULL, SPECIALIST_UNAVAILABLE, EQUIPMENT_UNAVAILABLE, OUTSIDE_CAPABILITY, OTHER_WITH_NOTE]
+    ConflictType:
+      type: string
+      enum: [STATUS_COLLISION, FIELD_MISMATCH, VERSION_MISMATCH, DUPLICATE_IDENTITY]
+    AuditAction:
+      type: string
+      enum: [LOGIN_SUCCESS, LOGIN_FAILED, MFA_VERIFIED, MFA_FAILED, LOGOUT, DEVICE_REVOKED, PATIENT_CREATED, PATIENT_MERGED, REFERRAL_CREATED, REFERRAL_STATUS_CHANGED, REFERRAL_REJECTED, REFERRAL_SUPPLEMENTED, SYNC_PUSH, SYNC_PULL, MIGRATION_BLOCKED_PRE_DPIA, DATA_EXPORTED]
+    Facility:
+      type: object
+      required: [id, code, name, facility_type, is_active]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string, example: PKM-MLK-01 }
+        name: { type: string }
+        facility_type: { type: string, enum: [PUSKESMAS, RS, DINKES] }
+        island: { type: string, nullable: true }
+        is_active: { type: boolean }
+    FacilityPage:
+      type: object
+      required: [data, pagination]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/Facility" }
+        pagination: { $ref: "#/components/schemas/Pagination" }
+    Village:
+      type: object
+      required: [id, code, name]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string, example: DESA-MLK-01 }
+        name: { type: string }
+        district: { type: string, nullable: true }
+        island: { type: string, nullable: true }
+        facility_id: { type: string, format: uuid, nullable: true }
+    VillagePage:
+      type: object
+      required: [data, pagination]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/Village" }
+        pagination: { $ref: "#/components/schemas/Pagination" }
+    Icd10Code:
+      type: object
+      required: [code, description]
+      properties:
+        code: { type: string, example: J18.9 }
+        description: { type: string }
+    Icd10Page:
+      type: object
+      required: [data, pagination]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/Icd10Code" }
+        pagination: { $ref: "#/components/schemas/Pagination" }
+    AuthUser:
+      type: object
+      required: [id, username, role, facility_id, mfa_enabled]
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        facility_id: { type: string, format: uuid, nullable: true }
+        facility_type: { type: string, enum: [PUSKESMAS, RS, DINKES], nullable: true }
+        mfa_enabled: { type: boolean }
+    TokenData:
+      type: object
+      required: [access_token, refresh_token, token_type, expires_in_minutes, mfa_required, mfa_challenge_id, user]
+      description: Bila mfa_required true, token masih null dan mfa_challenge_id wajib dipakai ke /auth/mfa/verify.
+      properties:
+        access_token: { type: string, nullable: true }
+        refresh_token: { type: string, nullable: true }
+        token_type: { type: string, enum: [Bearer] }
+        expires_in_minutes: { type: integer, example: 15 }
+        mfa_required: { type: boolean }
+        mfa_challenge_id: { type: string, nullable: true }
+        user: { $ref: "#/components/schemas/AuthUser" }
+    TokenEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/TokenData" }
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string }
+        password: { type: string, format: password }
+        device_id: { type: string, format: uuid }
+        device_name: { type: string }
+    MfaVerifyRequest:
+      type: object
+      required: [mfa_challenge_id, otp_code]
+      properties:
+        mfa_challenge_id: { type: string }
+        otp_code: { type: string, pattern: "^[0-9]{6}$" }
+        device_id: { type: string, format: uuid }
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token: { type: string }
+    LogoutRequest:
+      type: object
+      properties:
+        refresh_token: { type: string }
+        device_id: { type: string, format: uuid }
+    RevokeDeviceRequest:
+      type: object
+      required: [device_id]
+      properties:
+        device_id: { type: string, format: uuid }
+        reason: { type: string }
+    RevokeDeviceData:
+      type: object
+      required: [device_id, revoked_at, refresh_tokens_revoked]
+      properties:
+        device_id: { type: string }
+        revoked_at: { type: string, format: date-time }
+        refresh_tokens_revoked: { type: integer, minimum: 0 }
+    RevokeDeviceEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/RevokeDeviceData" }
+    AuditLog:
+      type: object
+      required: [id, action, entity_type, received_at_server]
+      properties:
+        id: { type: string, format: uuid }
+        actor_user_id: { type: string, format: uuid, nullable: true }
+        actor_role: { allOf: [{ $ref: "#/components/schemas/Role" }], nullable: true }
+        action: { $ref: "#/components/schemas/AuditAction" }
+        entity_type: { type: string }
+        entity_id: { type: string, nullable: true }
+        metadata: { type: object, additionalProperties: true, nullable: true }
+        received_at_server: { type: string, format: date-time }
+    AuditLogPage:
+      type: object
+      required: [data, pagination]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/AuditLog" }
+        pagination: { $ref: "#/components/schemas/Pagination" }
+    PatientSummary:
+      type: object
+      required: [id, synthetic_code, age_years, sex, village_code]
+      properties:
+        id: { type: string, format: uuid, description: UUID sisi klien }
+        synthetic_code: { type: string, example: SYN-PKM-MLK-01-0001 }
+        age_years: { type: integer, minimum: 0, maximum: 130, nullable: true }
+        sex: { type: string, enum: [L, P], nullable: true }
+        village_code: { type: string, nullable: true }
+    PatientEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/PatientSummary" }
+    CreatePatientRequest:
+      type: object
+      required: [patient_id, synthetic_code]
+      properties:
+        patient_id: { type: string, format: uuid, description: UUID dibuat klien }
+        synthetic_code: { type: string }
+        age_years: { type: integer, minimum: 0, maximum: 130 }
+        sex: { type: string, enum: [L, P] }
+        village_code: { type: string }
+    MatchCheckRequest:
+      type: object
+      description: Minimal synthetic_code, atau kombinasi age_years + sex + village_code.
+      properties:
+        synthetic_code: { type: string }
+        age_years: { type: integer, minimum: 0, maximum: 130 }
+        sex: { type: string, enum: [L, P] }
+        village_code: { type: string }
+    MatchCheckData:
+      type: object
+      required: [candidates]
+      properties:
+        candidates:
+          type: array
+          items: { $ref: "#/components/schemas/PatientSummary" }
+    MatchCheckEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/MatchCheckData" }
+    MergePatientRequest:
+      type: object
+      required: [primary_patient_id, duplicate_patient_id, reason, decision_at_device]
+      properties:
+        primary_patient_id: { type: string, format: uuid }
+        duplicate_patient_id: { type: string, format: uuid }
+        reason: { type: string, minLength: 8 }
+        decision_at_device: { type: string, format: date-time }
+    MergePatientData:
+      type: object
+      required: [primary_patient_id, merged_patient_id, referrals_reassigned]
+      properties:
+        primary_patient_id: { type: string, format: uuid }
+        merged_patient_id: { type: string, format: uuid }
+        referrals_reassigned: { type: integer, minimum: 0 }
+    MergePatientEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/MergePatientData" }
+    CreateReferralRequest:
+      type: object
+      description: |
+        referral_id & patient_id adalah UUID sisi klien.
+        from_facility_code/to_facility_code dipetakan server ke FK facilities.id.
+        Rujukan normal wajib lengkap 12 elemen minimum; urgensi GAWAT_DARURAT
+        memakai override F4 (cukup elemen requiredEmergencyOverride, sisanya
+        menyusul via supplement) — flag per elemen di minimum-dataset.ts.
+        received_at_server tidak dikirim klien (diisi server, BR-05).
+      required: [referral_id, patient_id, from_facility_code, to_facility_code, urgency, decision_at_device]
+      properties:
+        referral_id: { type: string, format: uuid }
+        patient_id: { type: string, format: uuid }
+        from_facility_code: { type: string, example: PKM-MLK-01 }
+        to_facility_code: { type: string, example: RSU-MLK-01 }
+        urgency: { $ref: "#/components/schemas/Urgency" }
+        age_years: { type: integer, minimum: 0, maximum: 130 }
+        sex: { type: string, enum: [L, P] }
+        chief_complaint: { type: string }
+        working_diagnosis: { type: string }
+        icd10_code: { type: string, example: R07.9 }
+        vital_signs: { type: string }
+        treatments_given: { type: string }
+        referral_reason: { type: string }
+        weather_code: { $ref: "#/components/schemas/WeatherCode", default: NORMAL }
+        decision_at_device: { type: string, format: date-time }
+    ReferralSummary:
+      type: object
+      required: [id, patient_id, from_facility_code, to_facility_code, status, urgency, weather_code, decision_at_device, received_at_server]
+      properties:
+        id: { type: string, format: uuid }
+        patient_id: { type: string, format: uuid }
+        from_facility_code: { type: string }
+        to_facility_code: { type: string }
+        status: { $ref: "#/components/schemas/ReferralStatus" }
+        urgency: { $ref: "#/components/schemas/Urgency" }
+        weather_code: { $ref: "#/components/schemas/WeatherCode" }
+        chief_complaint: { type: string, nullable: true }
+        working_diagnosis: { type: string, nullable: true }
+        icd10_code: { type: string, nullable: true }
+        decision_at_device: { type: string, format: date-time }
+        received_at_server: { type: string, format: date-time, nullable: true }
+    ReferralEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/ReferralSummary" }
+    ReferralPage:
+      type: object
+      required: [data, pagination]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/ReferralSummary" }
+        pagination: { $ref: "#/components/schemas/Pagination" }
+    ReferralStatusUpdateRequest:
+      type: object
+      required: [status, decision_at_device]
+      description: |
+        Bila status = REJECTED: rejection_reason_code dan rejection_alternative
+        wajib (BR-04); OTHER_WITH_NOTE juga wajib rejection_note. Menolak
+        rujukan GAWAT_DARURAT dilarang (F4, BR-03) -> 409 CONFLICT.
+      properties:
+        status: { $ref: "#/components/schemas/ReferralStatus" }
+        rejection_reason_code: { $ref: "#/components/schemas/RejectionReasonCode" }
+        rejection_alternative: { type: string }
+        rejection_note: { type: string }
+        decision_at_device: { type: string, format: date-time }
+    SupplementReferralRequest:
+      type: object
+      required: [decision_at_device]
+      description: "Supplement F4: minimal satu field klinis/demografi terisi."
+      properties:
+        age_years: { type: integer, minimum: 0, maximum: 130 }
+        sex: { type: string, enum: [L, P] }
+        chief_complaint: { type: string }
+        working_diagnosis: { type: string }
+        icd10_code: { type: string }
+        vital_signs: { type: string }
+        treatments_given: { type: string }
+        referral_reason: { type: string }
+        decision_at_device: { type: string, format: date-time }
+    SyncPushItem:
+      type: object
+      required: [client_mutation_id, idempotency_key, entity_type, operation, entity_id, decision_at_device, payload]
+      properties:
+        client_mutation_id: { type: string }
+        idempotency_key: { type: string }
+        entity_type: { type: string, enum: [PATIENT, REFERRAL, TRANSPORT_UPDATE] }
+        operation: { type: string, enum: [CREATE, UPDATE_STATUS, SUPPLEMENT, MERGE] }
+        entity_id: { type: string, format: uuid }
+        decision_at_device: { type: string, format: date-time }
+        payload: { type: object, additionalProperties: true }
+    SyncPushRequest:
+      type: object
+      required: [device_id, items]
+      properties:
+        device_id: { type: string, format: uuid }
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items: { $ref: "#/components/schemas/SyncPushItem" }
+    SyncPushResult:
+      type: object
+      required: [client_mutation_id, entity_id, accepted]
+      properties:
+        client_mutation_id: { type: string }
+        entity_id: { type: string, format: uuid }
+        accepted: { type: boolean }
+        server_status: { allOf: [{ $ref: "#/components/schemas/ReferralStatus" }], nullable: true }
+        received_at_server: { type: string, format: date-time, nullable: true }
+        conflict_type: { allOf: [{ $ref: "#/components/schemas/ConflictType" }], nullable: true }
+        message: { type: string, nullable: true }
+    SyncPushData:
+      type: object
+      required: [accepted_count, conflict_count, results, server_time]
+      properties:
+        accepted_count: { type: integer, minimum: 0 }
+        conflict_count: { type: integer, minimum: 0 }
+        results:
+          type: array
+          items: { $ref: "#/components/schemas/SyncPushResult" }
+        server_time: { type: string, format: date-time }
+    SyncPushEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/SyncPushData" }
+    TransportAssignment:
+      type: object
+      required: [id, referral_id, status, from_facility_code, to_facility_code, weather_code, scheduled_at]
+      description: |
+        Guardrail US-TRP-01: penugasan untuk peran TRANSPORT hanya berisi
+        data operasional penjemputan. Field klinis (keluhan, diagnosis,
+        tanda vital, tindakan) sengaja TIDAK ada di skema ini.
+      properties:
+        id: { type: string, format: uuid }
+        referral_id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/ReferralStatus" }
+        from_facility_code: { type: string }
+        to_facility_code: { type: string }
+        weather_code: { $ref: "#/components/schemas/WeatherCode" }
+        scheduled_at: { type: string, format: date-time, nullable: true }
+    TransportAssignmentPage:
+      type: object
+      required: [data, pagination]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/TransportAssignment" }
+        pagination: { $ref: "#/components/schemas/Pagination" }
+    HealthResponse:
+      type: object
+      properties:
+        status: { type: string, example: OK }
+        database: { type: boolean }
+        timestamp: { type: string, format: date-time }
+paths:
+  /api/v1/health:
+    get:
+      tags: [Kesehatan]
+      summary: Pemeriksaan kesehatan server
+      operationId: getHealth
+      security: []
+      responses:
+        "200":
+          description: Server sehat
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HealthResponse" }
+  /api/v1/auth/login:
+    post:
+      tags: [Autentikasi]
+      summary: Masuk pengguna internal (bukan pasien)
+      operationId: login
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Token diterbitkan, atau mfa_required = true dengan mfa_challenge_id
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/DeviceRevoked" }
+  /api/v1/auth/mfa/verify:
+    post:
+      tags: [Autentikasi]
+      summary: Verifikasi kode TOTP setelah login (MFA)
+      operationId: verifyMfa
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MfaVerifyRequest" }
+      responses:
+        "200":
+          description: Token diterbitkan setelah MFA terverifikasi
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v1/auth/refresh:
+    post:
+      tags: [Autentikasi]
+      summary: Terbitkan access token baru dari refresh token revocable
+      operationId: refreshToken
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RefreshRequest" }
+      responses:
+        "200":
+          description: Token baru
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/DeviceRevoked" }
+  /api/v1/auth/logout:
+    post:
+      tags: [Autentikasi]
+      summary: Keluar dan cabut refresh token (sesi/perangkat)
+      operationId: logout
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LogoutRequest" }
+      responses:
+        "200":
+          description: Logout berhasil
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      logged_out: { type: boolean, example: true }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v1/admin/devices/{id}/revoke:
+    post:
+      tags: [Admin]
+      summary: Cabut perangkat dan semua sesinya (DINKES/admin)
+      operationId: revokeDevice
+      parameters:
+        - $ref: "#/components/parameters/DeviceId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RevokeDeviceRequest" }
+      responses:
+        "200":
+          description: Perangkat dicabut; refresh token perangkat ikut dicabut
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RevokeDeviceEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/audit-logs:
+    get:
+      tags: [Admin]
+      summary: Daftar audit append-only (paginasi kursor)
+      operationId: listAuditLogs
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+        - name: action
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/AuditAction" }
+        - name: entity_type
+          in: query
+          required: false
+          schema: { type: string }
+        - name: entity_id
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: Halaman audit
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditLogPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/master/facilities:
+    get:
+      tags: [Master]
+      summary: Daftar fasilitas (paginasi kursor)
+      operationId: listFacilities
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Halaman fasilitas
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FacilityPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v1/master/villages:
+    get:
+      tags: [Master]
+      summary: Daftar desa (paginasi kursor)
+      operationId: listVillages
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Halaman desa
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VillagePage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v1/master/icd10:
+    get:
+      tags: [Master]
+      summary: Daftar kode ICD-10 (paginasi kursor)
+      operationId: listIcd10
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Halaman kode ICD-10
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Icd10Page" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v1/patients/match-check:
+    post:
+      tags: [Pasien]
+      summary: Periksa kandidat pasien duplikat sebelum membuat baru
+      operationId: matchCheckPatient
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MatchCheckRequest" }
+      responses:
+        "200":
+          description: Kandidat duplikat (boleh kosong)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MatchCheckEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v1/patients:
+    post:
+      tags: [Pasien]
+      summary: Buat pasien (tanpa akun pasien; ID UUID dari klien)
+      operationId: createPatient
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreatePatientRequest" }
+      responses:
+        "201":
+          description: Pasien dibuat
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PatientEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+  /api/v1/patients/{id}:
+    get:
+      tags: [Pasien]
+      summary: Ambil satu pasien
+      operationId: getPatient
+      parameters:
+        - $ref: "#/components/parameters/PatientId"
+      responses:
+        "200":
+          description: Pasien ditemukan
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PatientEnvelope" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/patients/merge:
+    post:
+      tags: [Pasien]
+      summary: Gabungkan rekam pasien duplikat (rujukan ikut dipindah)
+      operationId: mergePatients
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MergePatientRequest" }
+      responses:
+        "200":
+          description: Penggabungan selesai
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MergePatientEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/referrals:
+    get:
+      tags: [Rujukan]
+      summary: Daftar rujukan (paginasi kursor)
+      operationId: listReferrals
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/ReferralStatus" }
+        - name: urgency
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/Urgency" }
+      responses:
+        "200":
+          description: Halaman rujukan
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReferralPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [Rujukan]
+      summary: Buat rujukan dari PUSKESMAS (normal lengkap / F4 darurat)
+      operationId: createReferral
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateReferralRequest" }
+      responses:
+        "201":
+          description: Rujukan dibuat (status server SENT)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReferralEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+  /api/v1/referrals/{id}:
+    get:
+      tags: [Rujukan]
+      summary: Ambil satu rujukan
+      operationId: getReferral
+      parameters:
+        - $ref: "#/components/parameters/ReferralId"
+      responses:
+        "200":
+          description: Rujukan ditemukan
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReferralEnvelope" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/referrals/{id}/status:
+    patch:
+      tags: [Rujukan]
+      summary: Ubah status rujukan (termasuk penolakan non-darurat)
+      description: |
+        REJECTED wajib rejection_reason_code + rejection_alternative (BR-04).
+        Rujukan GAWAT_DARURAT tidak dapat ditolak lewat endpoint ini (F4/BR-03).
+      operationId: updateReferralStatus
+      parameters:
+        - $ref: "#/components/parameters/ReferralId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReferralStatusUpdateRequest" }
+      responses:
+        "200":
+          description: Status diperbarui
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReferralEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/referrals/{id}/supplement:
+    patch:
+      tags: [Rujukan]
+      summary: Lengkapi data rujukan darurat F4 yang dikirim lebih dulu
+      operationId: supplementReferral
+      parameters:
+        - $ref: "#/components/parameters/ReferralId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SupplementReferralRequest" }
+      responses:
+        "200":
+          description: Supplement tersimpan
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReferralEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/sync/push:
+    post:
+      tags: [Sinkronisasi]
+      summary: Terima batch antrean offline klien (sync_queue hanya di IndexedDB)
+      operationId: pushSync
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SyncPushRequest" }
+      responses:
+        "200":
+          description: Hasil per item (accepted / konflik tercatat di sync_conflicts)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncPushEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/DeviceRevoked" }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+  /api/v1/sync/pull:
+    get:
+      tags: [Sinkronisasi]
+      summary: Tarik rujukan terbarui untuk perangkat (paginasi kursor)
+      operationId: pullSync
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+        - name: device_id
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Halaman rujukan terbarui
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReferralPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/DeviceRevoked" }
+  /api/v1/transport/assignments:
+    get:
+      tags: [Transport]
+      summary: Penugasan penjemputan untuk peran TRANSPORT (tanpa data klinis)
+      description: |
+        Guardrail read-only verifikasi US-TRP-01: respons hanya memuat
+        data operasional (fasilitas, status, cuaca, jadwal) — tidak ada
+        keluhan, diagnosis, tanda vital, atau tindakan pasien.
+      operationId: listTransportAssignments
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Halaman penugasan tanpa data klinis
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransportAssignmentPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/transport-updates:
+    get:
+      tags: [Transport]
+      summary: Daftar pembaruan transport (stub scaffolding, paginasi kursor)
+      operationId: listTransportUpdates
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200": { $ref: "#/components/responses/StubList" }
+    post:
+      tags: [Transport]
+      summary: Kirim pembaruan transport (stub)
+      operationId: createTransportUpdate
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_mutation_id, referral_id, status, decision_at_device]
+              properties:
+                client_mutation_id: { type: string }
+                referral_id: { type: string, format: uuid }
+                status: { type: string }
+                decision_at_device: { type: string, format: date-time }
+      responses:
+        "501": { $ref: "#/components/responses/Stub" }
+  /api/v1/sync/conflicts:
+    get:
+      tags: [Sinkronisasi]
+      summary: Daftar konflik sinkronisasi (stub scaffolding, paginasi kursor)
+      operationId: listSyncConflicts
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200": { $ref: "#/components/responses/StubList" }
+  /api/v1/follow-ups:
+    get:
+      tags: [Tindak Lanjut (Iterasi 3)]
+      summary: Daftar tindak lanjut (stub Iterasi 3)
+      operationId: listFollowUps
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200": { $ref: "#/components/responses/StubList" }
+    post:
+      tags: [Tindak Lanjut (Iterasi 3)]
+      summary: Buat tindak lanjut (stub Iterasi 3)
+      operationId: createFollowUp
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "501": { $ref: "#/components/responses/Stub" }
+  /api/v1/consultations:
+    get:
+      tags: [Konsultasi (Iterasi 2)]
+      summary: Daftar konsultasi (stub Iterasi 2)
+      operationId: listConsultations
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200": { $ref: "#/components/responses/StubList" }
+    post:
+      tags: [Konsultasi (Iterasi 2)]
+      summary: Buat konsultasi (stub Iterasi 2)
+      operationId: createConsultation
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "501": { $ref: "#/components/responses/Stub" }
+  /api/v1/migration-batches:
+    get:
+      tags: [Migrasi F10 (Iterasi 3)]
+      summary: Daftar batch migrasi F10 (stub; terblokir selama dpia_approved = false, BR-08)
+      operationId: listMigrationBatches
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200": { $ref: "#/components/responses/StubList" }
