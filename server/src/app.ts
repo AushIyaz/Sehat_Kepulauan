@@ -5,7 +5,9 @@ import { compressionMiddleware } from "./middleware/compression.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { healthRouter } from "./modules/health/health.routes.js";
 import { referralsRouter } from "./modules/referrals/referrals.routes.js";
-import { transportRouter } from "./modules/transport/transport.routes.js";
+import { transportAssignmentsRouter, transportRouter } from "./modules/transport/transport.routes.js";
+import { authRouter } from "./modules/auth/auth.routes.js";
+import { auditRouter } from "./modules/audit/audit.routes.js";
 import { followUpsRouter } from "./modules/followUps/followUps.routes.js";
 import { consultationsRouter } from "./modules/consultations/consultations.routes.js";
 import { syncRouter } from "./modules/sync/sync.routes.js";
@@ -23,6 +25,9 @@ export function createApp(): Express {
   app.use(express.json({ limit: MAX_PAYLOAD_BYTES }));
 
   app.use("/api/v1/health", healthRouter);
+  app.use("/api/v1", authRouter);
+  app.use("/api/v1/audit-logs", auditRouter);
+  app.use("/api/v1/transport", transportAssignmentsRouter);
   app.use("/api/v1/referrals", referralsRouter);
   app.use("/api/v1/transport-updates", transportRouter);
   app.use("/api/v1/follow-ups", followUpsRouter);

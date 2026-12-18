@@ -91,6 +91,15 @@ export const AUDIT_ACTIONS = [
   "SYNC_PULL",
   "MIGRATION_BLOCKED_PRE_DPIA",
   "DATA_EXPORTED",
+  // Perluasan F8 (Prompt 1A): enrollment MFA, deteksi reuse refresh
+  // token, penolakan RBAC, dan remote wipe. Constraint DB diperluas
+  // migrasi 20260102000000_f8_auth_security dengan daftar yang sama.
+  "MFA_ENROLLMENT_STARTED",
+  "MFA_ENROLLED",
+  "REFRESH_TOKEN_REUSE",
+  "RBAC_FORBIDDEN",
+  "WIPE_REQUESTED",
+  "WIPE_ACKED",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 

@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import { ApiError } from "../../middleware/errorHandler.js";
 import { listMigrationBatchesStub } from "./migrationBatches.repository.js";
 
 export async function listMigrationBatches() {
@@ -11,6 +12,10 @@ export async function listMigrationBatches() {
  */
 export function assertDpiaApproved(): void {
   if (!env.DPIA_APPROVED) {
-    throw new Error("Migrasi F10 terblokir: dpia_approved masih false (BR-08).");
+    throw new ApiError(
+      403,
+      "PRE_DPIA_BLOCKED",
+      "Migrasi F10 terblokir: dpia_approved masih false (BR-08).",
+    );
   }
 }

@@ -1,3 +1,4 @@
+import "./loadEnvFile.js";
 import { z } from "zod";
 
 /** Flag boolean dari env ("true"/"false") untuk kebijakan MFA per peran. */
@@ -31,11 +32,18 @@ export const envSchema = z.object({
   /** Idle lock klien PWA (menit) — default ADR-001: 15. */
   CLIENT_IDLE_LOCK_MINUTES: z.coerce.number().int().positive().default(15),
   /**
-   * Rahasia penandatanganan JWT. Wajib diisi dari secret manager di
-   * production saat service auth diimplementasikan (Iterasi 1);
-   * opsional di schema agar test lokal tanpa auth tetap jalan.
+   * Rahasia penandatanganan JWT (F8). Bila terisi wajib >= 32 karakter;
+   * operasi auth gagal tertutup (fail-closed) bila belum diisi/terlalu
+   * pendek — opsional di schema hanya agar test non-auth tetap jalan.
    */
   JWT_SECRET: z.string().min(32).optional(),
+  /**
+   * Kunci enkripsi secret TOTP at-rest (AES-256-GCM, F8). Format yang
+   * diterima: hex 64 karakter, base64 32 byte, atau passphrase yang
+   * diturunkan SHA-256. Wajib diisi di production (fail-closed saat
+   * enroll/verify MFA bila kosong); tidak pernah di-hardcode.
+   */
+  MFA_ENCRYPTION_KEY: z.string().min(16).optional(),
   /**
    * MFA per peran (DPIA A6 belum diputus): RS selalu wajib (flag per
    * user `mfa_enabled` + check DB), PUSKESMAS/DINKES configurable di sini.

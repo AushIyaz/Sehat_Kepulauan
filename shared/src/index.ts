@@ -2,6 +2,7 @@ export * from "./enums.js";
 export * from "./constants.js";
 export * from "./schemas/common.schema.js";
 export * from "./schemas/auth.schema.js";
+export * from "./schemas/audit.schema.js";
 export * from "./schemas/patient.schema.js";
 export * from "./schemas/referral.schema.js";
 export * from "./schemas/sync.schema.js";

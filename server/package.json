@@ -12,7 +12,8 @@
     "test": "vitest run",
     "migrate": "tsx src/db/cli.ts migrate",
     "migrate:rollback": "tsx src/db/cli.ts rollback",
-    "seed": "tsx src/db/cli.ts seed"
+    "seed": "tsx src/db/cli.ts seed",
+    "dev:provision-user": "tsx src/db/provisionUser.ts"
   },
   "dependencies": {
     "@sehatkepulauan/shared": "*",

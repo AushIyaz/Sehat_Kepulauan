@@ -30,6 +30,9 @@ export default defineConfig({
         // IndexedDB terenkripsi (Dexie), bukan di cache HTTP biasa.
         globPatterns: ["**/*.{js,css,html,svg}"],
         navigateFallback: "/index.html",
+        // Rute API tidak boleh jatuh ke app shell saat offline (1B):
+        // navigasi /api selalu ke jaringan/proxy, respons error API asli.
+        navigateFallbackDenylist: [/^\/api/],
       },
     }),
   ],

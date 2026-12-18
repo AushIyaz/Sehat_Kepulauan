@@ -55,7 +55,11 @@ components:
       in: header
       required: true
       schema: { type: string, minLength: 8, maxLength: 128 }
-      description: Wajib untuk semua mutasi POST/PATCH (retry offline aman).
+      description: |
+        Wajib untuk semua mutasi POST/PATCH (retry offline aman).
+        Hardening 1B: respons penerbit kredensial (token/secret/recovery
+        codes) tidak disimpan mentah di idempotency_keys dan tidak
+        di-replay — ulangi dengan Idempotency-Key baru.
     PatientId:
       name: id
       in: path
@@ -178,7 +182,7 @@ components:
       enum: [STATUS_COLLISION, FIELD_MISMATCH, VERSION_MISMATCH, DUPLICATE_IDENTITY]
     AuditAction:
       type: string
-      enum: [LOGIN_SUCCESS, LOGIN_FAILED, MFA_VERIFIED, MFA_FAILED, LOGOUT, DEVICE_REVOKED, PATIENT_CREATED, PATIENT_MERGED, REFERRAL_CREATED, REFERRAL_STATUS_CHANGED, REFERRAL_REJECTED, REFERRAL_SUPPLEMENTED, SYNC_PUSH, SYNC_PULL, MIGRATION_BLOCKED_PRE_DPIA, DATA_EXPORTED]
+      enum: [LOGIN_SUCCESS, LOGIN_FAILED, MFA_VERIFIED, MFA_FAILED, LOGOUT, DEVICE_REVOKED, PATIENT_CREATED, PATIENT_MERGED, REFERRAL_CREATED, REFERRAL_STATUS_CHANGED, REFERRAL_REJECTED, REFERRAL_SUPPLEMENTED, SYNC_PUSH, SYNC_PULL, MIGRATION_BLOCKED_PRE_DPIA, DATA_EXPORTED, MFA_ENROLLMENT_STARTED, MFA_ENROLLED, REFRESH_TOKEN_REUSE, RBAC_FORBIDDEN, WIPE_REQUESTED, WIPE_ACKED]
     Facility:
       type: object
       required: [id, code, name, facility_type, is_active]
@@ -241,15 +245,27 @@ components:
         mfa_enabled: { type: boolean }
     TokenData:
       type: object
-      required: [access_token, refresh_token, token_type, expires_in_minutes, mfa_required, mfa_challenge_id, user]
-      description: Bila mfa_required true, token masih null dan mfa_challenge_id wajib dipakai ke /auth/mfa/verify.
+      required: [access_token, refresh_token, token_type, expires_in_minutes, mfa_required, token_purpose, challenge_token, enrollment_token, mfa_challenge_id, user]
+      description: |
+        token_purpose ACCESS = token penuh (access_token + refresh_token).
+        MFA_CHALLENGE = wajib POST /auth/mfa/verify dengan challenge_token
+        sebagai Bearer. MFA_ENROLLMENT = wajib POST /auth/mfa/enroll lalu
+        /auth/mfa/verify dengan enrollment_token sebagai Bearer.
+        recovery_codes hanya terisi sekali saat enrollment selesai.
       properties:
         access_token: { type: string, nullable: true }
         refresh_token: { type: string, nullable: true }
         token_type: { type: string, enum: [Bearer] }
         expires_in_minutes: { type: integer, example: 15 }
         mfa_required: { type: boolean }
+        token_purpose: { type: string, enum: [ACCESS, MFA_CHALLENGE, MFA_ENROLLMENT] }
+        challenge_token: { type: string, nullable: true }
+        enrollment_token: { type: string, nullable: true }
         mfa_challenge_id: { type: string, nullable: true }
+        recovery_codes:
+          type: array
+          items: { type: string }
+          description: Hanya pada respons verifikasi enrollment pertama (tampil sekali).
         user: { $ref: "#/components/schemas/AuthUser" }
     TokenEnvelope:
       type: object
@@ -264,13 +280,89 @@ components:
         password: { type: string, format: password }
         device_id: { type: string, format: uuid }
         device_name: { type: string }
+    MfaEnrollRequest:
+      type: object
+      properties:
+        device_name: { type: string }
+    MfaEnrollData:
+      type: object
+      required: [secret, otpauth_url, mfa_status]
+      description: Secret TOTP hanya dikembalikan sekali pada enrollment.
+      properties:
+        secret: { type: string }
+        otpauth_url: { type: string }
+        mfa_status: { type: string, enum: [DISABLED, PENDING_ENROLLMENT, PENDING_VERIFICATION, ENABLED] }
+    MfaEnrollEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/MfaEnrollData" }
     MfaVerifyRequest:
       type: object
-      required: [mfa_challenge_id, otp_code]
+      required: [otp_code]
+      description: Token terbatas (challenge/enrollment) dikirim sebagai header Authorization Bearer, bukan body.
       properties:
-        mfa_challenge_id: { type: string }
-        otp_code: { type: string, pattern: "^[0-9]{6}$" }
-        device_id: { type: string, format: uuid }
+        otp_code: { type: string, minLength: 6, maxLength: 64, description: "Kode TOTP 6 digit atau satu recovery code sekali pakai." }
+    SessionStatusData:
+      type: object
+      required: [user, device_id, device_status, wipe_required]
+      properties:
+        user: { $ref: "#/components/schemas/AuthUser" }
+        device_id: { type: string, nullable: true }
+        device_status: { type: string, enum: [ACTIVE, REVOKED, WIPE_PENDING, WIPED], nullable: true }
+        wipe_required: { type: boolean }
+    SessionStatusEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/SessionStatusData" }
+    WipeTriggerData:
+      type: object
+      required: [device_id, status, wipe_required, wipe_requested_at, refresh_tokens_revoked]
+      properties:
+        device_id: { type: string }
+        status: { type: string, enum: [WIPE_PENDING, WIPED] }
+        wipe_required: { type: boolean }
+        wipe_requested_at: { type: string, format: date-time, nullable: true }
+        refresh_tokens_revoked: { type: integer, minimum: 0 }
+    WipeTriggerEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/WipeTriggerData" }
+    WipeAckData:
+      type: object
+      required: [device_id, status, wipe_acked_at]
+      properties:
+        device_id: { type: string }
+        status: { type: string, enum: [WIPED] }
+        wipe_acked_at: { type: string, format: date-time }
+    WipeAckEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/WipeAckData" }
+    AdminDeviceSummary:
+      type: object
+      required: [device_id, username, role, status, session_version, last_seen_at, wipe_requested_at, wipe_acked_at, created_at]
+      properties:
+        device_id: { type: string }
+        username: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        status: { type: string, enum: [ACTIVE, REVOKED, WIPE_PENDING, WIPED] }
+        session_version: { type: integer, minimum: 0 }
+        last_seen_at: { type: string, format: date-time, nullable: true }
+        wipe_requested_at: { type: string, format: date-time, nullable: true }
+        wipe_acked_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+    AdminDevicePage:
+      type: object
+      required: [data, pagination]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/AdminDeviceSummary" }
+        pagination: { $ref: "#/components/schemas/Pagination" }
     RefreshRequest:
       type: object
       required: [refresh_token]
@@ -575,12 +667,43 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/DeviceRevoked" }
+  /api/v1/auth/mfa/enroll:
+    post:
+      tags: [Autentikasi]
+      summary: Mulai enrollment MFA TOTP (token enrollment sebagai Bearer)
+      description: |
+        Hanya untuk pengguna yang login-nya mengembalikan token_purpose
+        MFA_ENROLLMENT (atau pengguna yang sudah masuk penuh). Menghasilkan
+        secret TOTP baru (tersimpan terenkripsi AES-256-GCM) yang hanya
+        ditampilkan sekali; verifikasi kode pertama menyelesaikannya.
+      operationId: enrollMfa
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MfaEnrollRequest" }
+      responses:
+        "200":
+          description: Secret enrollment diterbitkan sekali
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MfaEnrollEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/DeviceRevoked" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/v1/auth/mfa/verify:
     post:
       tags: [Autentikasi]
-      summary: Verifikasi kode TOTP setelah login (MFA)
+      summary: Verifikasi kode TOTP/recovery code (token challenge sebagai Bearer)
+      description: |
+        Menerima token_purpose MFA_CHALLENGE atau MFA_ENROLLMENT sebagai
+        Bearer. TOTP RFC 6238 toleransi ±1 step; kode pada step yang sama/
+        lebih lama dari verifikasi terakhir ditolak (anti-replay).
+        Sukses menerbitkan access JWT (mfaVerified) + refresh token.
       operationId: verifyMfa
-      security: []
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -590,16 +713,21 @@ paths:
             schema: { $ref: "#/components/schemas/MfaVerifyRequest" }
       responses:
         "200":
-          description: Token diterbitkan setelah MFA terverifikasi
+          description: Token penuh diterbitkan setelah MFA terverifikasi
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TokenEnvelope" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/DeviceRevoked" }
   /api/v1/auth/refresh:
     post:
       tags: [Autentikasi]
-      summary: Terbitkan access token baru dari refresh token revocable
+      summary: Terbitkan access token baru dari refresh token revocable (rotasi)
+      description: |
+        Setiap refresh mengganti refresh token lama. Memakai ulang token
+        yang sudah dirotasi/dicabut dianggap reuse: seluruh sesi terkait
+        dicabut dan tercatat sebagai REFRESH_TOKEN_REUSE di audit log.
       operationId: refreshToken
       security: []
       parameters:
@@ -645,6 +773,41 @@ paths:
                       logged_out: { type: boolean, example: true }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v1/auth/session:
+    get:
+      tags: [Autentikasi]
+      summary: Cek status sesi/perangkat — sinyal wipeRequired untuk PWA
+      description: |
+        Dengan access token lama (signature wajib; kedaluwarsa ditoleransi
+        ≤ 7 hari khusus sinyal ini — hardening 1B), endpoint ini tetap
+        membalas status perangkat (WIPE_PENDING/WIPED/REVOKED) agar klien
+        offline dapat menampilkan wipe_required: true dan menghapus
+        data lokal. Hanya status sesi itu sendiri, bukan data lain.
+      operationId: getSessionStatus
+      responses:
+        "200":
+          description: Status sesi dan perangkat
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionStatusEnvelope" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v1/admin/devices:
+    get:
+      tags: [Admin]
+      summary: Daftar perangkat terdaftar untuk panel DINKES (paginasi kursor)
+      description: Hanya DINKES (US-DNK-05). Non-DINKES ditolak 403 dan dicatat di audit.
+      operationId: listAdminDevices
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Halaman perangkat
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminDevicePage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/v1/admin/devices/{id}/revoke:
     post:
       tags: [Admin]
@@ -668,26 +831,80 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/admin/devices/{id}/wipe:
+    post:
+      tags: [Admin]
+      summary: Picu remote wipe perangkat (hanya DINKES)
+      description: |
+        Menandai perangkat WIPE_PENDING, mencabut seluruh refresh token
+        perangkat, dan menaikkan session_version sehingga access token
+        lama langsung ditolak. Dicatat sebagai WIPE_REQUESTED di audit.
+      operationId: triggerRemoteWipe
+      parameters:
+        - $ref: "#/components/parameters/DeviceId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: Wipe pending; refresh token perangkat dicabut
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WipeTriggerEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+  /api/v1/devices/{id}/wipe-ack:
+    post:
+      tags: [Transport]
+      summary: Konfirmasi perangkat telah menghapus data lokal (wipe-ack)
+      description: |
+        Dipanggil klien pemilik perangkat setelah menghapus data lokal.
+        Memakai access token sesi perangkat itu (signature wajib;
+        kedaluwarsa ditoleransi terbatas — asumsi pra-DPIA untuk
+        konfirmasi Prompt 1B). Dicatat sebagai WIPE_ACKED di audit.
+      operationId: acknowledgeWipe
+      parameters:
+        - $ref: "#/components/parameters/DeviceId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: Status perangkat kini WIPED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WipeAckEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/v1/audit-logs:
     get:
       tags: [Admin]
-      summary: Daftar audit append-only (paginasi kursor)
+      summary: Daftar audit append-only khusus DINKES (paginasi kursor)
+      description: Read-only (US-DNK-05). Tidak ada endpoint UPDATE/DELETE untuk audit_logs.
       operationId: listAuditLogs
       parameters:
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
+        - name: actor_user_id
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
         - name: action
           in: query
           required: false
           schema: { $ref: "#/components/schemas/AuditAction" }
-        - name: entity_type
+        - name: from
           in: query
           required: false
-          schema: { type: string }
-        - name: entity_id
+          schema: { type: string, format: date-time }
+          description: Batas bawah received_at_server (inklusif).
+        - name: to
           in: query
           required: false
-          schema: { type: string }
+          schema: { type: string, format: date-time }
+          description: Batas atas received_at_server (inklusif).
       responses:
         "200":
           description: Halaman audit

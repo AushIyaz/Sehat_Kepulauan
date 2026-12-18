@@ -1,3 +1,4 @@
+import "./src/config/loadEnvFile.js";
 import { fileURLToPath } from "node:url";
 import type { Knex } from "knex";
 

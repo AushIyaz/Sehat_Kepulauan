@@ -1,3 +1,4 @@
+import "../config/loadEnvFile.js";
 import { fileURLToPath } from "node:url";
 import { db } from "./knex.js";
 

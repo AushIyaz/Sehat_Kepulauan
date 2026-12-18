@@ -1,3 +1,4 @@
+import "./config/loadEnvFile.js";
 import { createApp } from "./app.js";
 import { env } from "./config/env.js";
 import { db } from "./db/knex.js";

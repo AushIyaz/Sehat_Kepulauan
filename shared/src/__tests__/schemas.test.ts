@@ -7,6 +7,8 @@ import {
   referralStatusUpdateSchema,
   successListSchema,
   referralSummarySchema,
+  mfaVerifyRequestSchema,
+  tokenResponseSchema,
 } from "../index.js";
 
 const decision = "2026-01-01T08:00:00+09:00";
@@ -101,6 +103,34 @@ describe("skema bersama (Gate 0)", () => {
         decision_at_device: decision,
       }),
     ).toThrow();
+  });
+
+  it("kontrak auth F8: purpose token terbatas & recovery code diterima", () => {
+    expect(mfaVerifyRequestSchema.parse({ otp_code: "123456" })).toBeTruthy();
+    expect(
+      mfaVerifyRequestSchema.parse({ otp_code: "AB12-CD34-EF56-GH78-IJ90" }),
+    ).toBeTruthy();
+    const parsed = tokenResponseSchema.parse({
+      access_token: null,
+      refresh_token: null,
+      token_type: "Bearer",
+      expires_in_minutes: 5,
+      mfa_required: true,
+      token_purpose: "MFA_CHALLENGE",
+      challenge_token: "token-challenge-sintetis",
+      enrollment_token: null,
+      mfa_challenge_id: "11111111-1111-4111-8111-111111111111",
+      user: {
+        id: "22222222-2222-4222-8222-222222222222",
+        username: "syn.rs01",
+        role: "RS",
+        facility_id: null,
+        facility_type: null,
+        mfa_enabled: true,
+      },
+    });
+    expect(parsed.token_purpose).toBe("MFA_CHALLENGE");
+    expect(parsed.challenge_token).not.toBeNull();
   });
 
   it("envelope sukses daftar memakai data + pagination kursor", () => {
