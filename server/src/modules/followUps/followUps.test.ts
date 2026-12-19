@@ -2,11 +2,18 @@ import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../../app.js";
 
-describe("follow-ups (stub Iterasi 3)", () => {
-  it("GET mengembalikan envelope daftar kosong (stub Iterasi 3)", async () => {
-    const res = await request(createApp()).get("/api/v1/follow-ups");
-    expect(res.status).toBe(200);
-    expect(res.body.data).toEqual([]);
-    expect(res.body.pagination.nextCursor).toBeNull();
+describe("follow-ups RBAC", () => {
+  it("tanpa token ditolak 401 (bukan stub terbuka)", async () => {
+    expect((await request(createApp()).get("/api/v1/follow-ups")).status).toBe(401);
+    expect(
+      (await request(createApp()).get("/api/v1/follow-ups/summary")).status,
+    ).toBe(401);
+    expect(
+      (
+        await request(createApp())
+          .patch("/api/v1/follow-ups/11111111-1111-4111-8111-111111111111")
+          .send({})
+      ).status,
+    ).toBe(401);
   });
 });

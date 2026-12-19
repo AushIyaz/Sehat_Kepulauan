@@ -26,7 +26,6 @@ import {
   findReferralById,
   insertReferral,
   insertStatusHistory,
-  listClinicalSummaries,
   listHistoryForReferrals,
   listOperationsRows,
   listReferralRows,
@@ -36,10 +35,13 @@ import {
   updateReferral,
   countPerluDilengkapi,
   countReferralsByStatus,
-  type ClinicalSummaryRow,
   type ReferralHistoryRow,
   type ReferralRow,
 } from "./referrals.repository.js";
+import { listSummariesForReferrals } from "../clinicalSummaries/clinicalSummaries.repository.js";
+import { toClinicalSummary } from "../clinicalSummaries/clinicalSummaries.service.js";
+import { listFollowUpsForReferral } from "../followUps/followUps.repository.js";
+import { toFollowUp } from "../followUps/followUps.service.js";
 
 function toIso(value: Date | string | null): string | null {
   if (value === null) return null;
@@ -105,24 +107,16 @@ function toHistory(row: ReferralHistoryRow) {
   };
 }
 
-function toClinicalSummary(row: ClinicalSummaryRow) {
-  return {
-    id: row.id,
-    referral_id: row.referral_id,
-    summary: row.summary,
-    icd10_code: row.icd10_code,
-    decision_at_device: toIso(row.decision_at_device) as string,
-    received_at_server: toIso(row.received_at_server),
-  };
-}
-
 function toDetail(
   row: ReferralRow,
   history: ReferralHistoryRow[] = [],
-  summaries: ClinicalSummaryRow[] = [],
+  summaries: Parameters<typeof toClinicalSummary>[0][] = [],
+  followUps: Parameters<typeof toFollowUp>[0][] = [],
 ): ReferralDetail {
   return {
     ...toSummary(row),
+    from_facility_id: row.from_facility_id,
+    to_facility_id: row.to_facility_id,
     age_years: row.age_years,
     sex: row.sex,
     vital_signs: row.vital_signs,
@@ -140,16 +134,18 @@ function toDetail(
     served_at: toIso(row.served_at),
     wait_time_minutes: row.wait_time_minutes,
     clinical_summaries: summaries.map(toClinicalSummary),
+    follow_ups: followUps.map(toFollowUp),
     status_history: history.map(toHistory),
   };
 }
 
 async function detailOf(row: ReferralRow): Promise<ReferralDetail> {
-  const [history, summaries] = await Promise.all([
+  const [history, summaries, followUps] = await Promise.all([
     listStatusHistory(row.id),
-    listClinicalSummaries(row.id),
+    listSummariesForReferrals([row.id]),
+    listFollowUpsForReferral(row.id),
   ]);
-  return toDetail(row, history, summaries);
+  return toDetail(row, history, summaries, followUps);
 }
 
 async function assertReferralScope(

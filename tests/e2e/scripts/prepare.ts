@@ -83,6 +83,7 @@ try {
 const accounts = {
   pkm: { username: "e2e.pkm", role: "PUSKESMAS", facility: "PKM-MLK-01" },
   rs: { username: "e2e.rs", role: "RS", facility: "RSU-MLK-01" },
+  rs2: { username: "e2e.rs2", role: "RS", facility: "RSU-MLK-01" },
   dinkes: { username: "e2e.dinkes", role: "DINKES", facility: "DINKES-MLK-01" },
   transport: {
     username: "e2e.transport",

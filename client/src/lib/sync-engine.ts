@@ -1,4 +1,6 @@
 import type {
+  ClinicalSummary,
+  FollowUp,
   SyncPullItem,
   SyncPushItem,
   SyncPushResponse,
@@ -294,6 +296,12 @@ export async function pullChanges(
       encryptedPayload: await encryptPayload(JSON.stringify(item)),
       updatedAt: Date.now(),
     });
+    if (item.clinical_summary) {
+      await cacheClinicalSummary(item.id, item.clinical_summary);
+    }
+    for (const followUp of item.follow_ups ?? []) {
+      await cacheFollowUp(followUp);
+    }
   }
   if (page.pagination.nextCursor) {
     await db.syncMeta.put({
@@ -366,4 +374,124 @@ export async function readCachedPatients<T>(): Promise<T[]> {
     }
   }
   return out;
+}
+
+/** Baca semua rujukan cache (offline detail/list & prefill lokal). */
+export async function readCachedReferrals<T>(): Promise<T[]> {
+  await ensureDbOpen();
+  const rows = await db.referralsCache.toArray();
+  const out: T[] = [];
+  for (const row of rows) {
+    try {
+      out.push(JSON.parse(await decryptPayload(row.encryptedPayload)) as T);
+    } catch {
+      // lewati baris rusak
+    }
+  }
+  return out;
+}
+
+/** F5: simpan ringkasan klinis terenkripsi (satu per rujukan). */
+export async function cacheClinicalSummary(
+  referralId: string,
+  summary: ClinicalSummary,
+): Promise<void> {
+  await ensureDbOpen();
+  await db.clinicalSummariesCache.put({
+    id: summary.id,
+    referralId,
+    encryptedPayload: await encryptPayload(JSON.stringify(summary)),
+    updatedAt: Date.now(),
+  });
+}
+
+export async function readCachedClinicalSummary(
+  referralId: string,
+): Promise<ClinicalSummary | null> {
+  await ensureDbOpen();
+  const row = await db.clinicalSummariesCache
+    .where("referralId")
+    .equals(referralId)
+    .first();
+  if (!row) return null;
+  try {
+    return JSON.parse(await decryptPayload(row.encryptedPayload)) as ClinicalSummary;
+  } catch {
+    return null;
+  }
+}
+
+/** F6: simpan/ambil tindak lanjut dari cache terenkripsi. */
+export async function cacheFollowUp(followUp: FollowUp): Promise<void> {
+  await ensureDbOpen();
+  await db.followUpsCache.put({
+    id: followUp.id,
+    referralId: followUp.referral_id,
+    facilityId: followUp.facility_id,
+    status: followUp.status,
+    dueAt: Date.parse(followUp.due_at),
+    encryptedPayload: await encryptPayload(JSON.stringify(followUp)),
+    updatedAt: Date.now(),
+  });
+}
+
+export async function readCachedFollowUps(): Promise<FollowUp[]> {
+  await ensureDbOpen();
+  const rows = await db.followUpsCache.toArray();
+  const out: FollowUp[] = [];
+  for (const row of rows) {
+    try {
+      out.push(JSON.parse(await decryptPayload(row.encryptedPayload)) as FollowUp);
+    } catch {
+      // lewati baris rusak
+    }
+  }
+  return out.sort((a, b) => Date.parse(a.due_at) - Date.parse(b.due_at));
+}
+
+/** Optimistic update saat offline: metadata index ikut diperbarui. */
+export async function updateCachedFollowUp(
+  id: string,
+  patch: Partial<FollowUp>,
+): Promise<FollowUp | null> {
+  await ensureDbOpen();
+  const row = await db.followUpsCache.get(id);
+  if (!row) return null;
+  let current: FollowUp;
+  try {
+    current = JSON.parse(await decryptPayload(row.encryptedPayload)) as FollowUp;
+  } catch {
+    return null;
+  }
+  const merged: FollowUp = { ...current, ...patch };
+  await db.followUpsCache.put({
+    ...row,
+    status: merged.status,
+    dueAt: Date.parse(merged.due_at),
+    encryptedPayload: await encryptPayload(JSON.stringify(merged)),
+    updatedAt: Date.now(),
+  });
+  return merged;
+}
+
+/** Hitungan kartu Beranda dari cache saat offline (definisi sama dengan server). */
+export async function localFollowUpSummary(): Promise<{
+  aktif: number;
+  jatuh_tempo: number;
+  selesai: number;
+}> {
+  const rows = await db.followUpsCache.toArray();
+  const now = Date.now();
+  let aktif = 0;
+  let jatuhTempo = 0;
+  let selesai = 0;
+  for (const row of rows) {
+    if (row.status === "DIPESAN") {
+      if (row.dueAt >= now) aktif += 1;
+      else jatuhTempo += 1;
+    } else if (["DILAKSANAKAN", "TIDAK_DILAKSANAKAN"].includes(row.status)) {
+      selesai += 1;
+    }
+  }
+  return { aktif, jatuh_tempo: jatuhTempo, selesai };
 }

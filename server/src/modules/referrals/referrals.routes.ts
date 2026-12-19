@@ -10,6 +10,12 @@ import {
   patchReferralSupplement,
   postReferral,
 } from "./referrals.controller.js";
+import {
+  getPrefill,
+  getSummary as getClinicalSummary,
+  putSummary,
+} from "../clinicalSummaries/clinicalSummaries.controller.js";
+import { postReferralFollowUp } from "../followUps/followUps.controller.js";
 
 /**
  * Rute rujukan F1/F2/F3/F4. Route statis (`/operations`, `/summary`)
@@ -40,6 +46,31 @@ referralsRouter.post(
   idempotency,
   postReferral,
 );
+// F5: ringkasan klinis + prefill (RS tulis; Puskesmas/DINKES read-only).
+referralsRouter.get(
+  "/:id/clinical-summary",
+  requireRole("PUSKESMAS", "RS", "DINKES"),
+  getClinicalSummary,
+);
+referralsRouter.get(
+  "/:id/clinical-summary/prefill",
+  requireRole("RS"),
+  getPrefill,
+);
+referralsRouter.put(
+  "/:id/clinical-summary",
+  requireRole("RS"),
+  idempotency,
+  putSummary,
+);
+// F6: rujuk balik/instruksi pasca-rawat dari RS (setelah SERVED).
+referralsRouter.post(
+  "/:id/follow-ups",
+  requireRole("RS"),
+  idempotency,
+  postReferralFollowUp,
+);
+
 referralsRouter.get(
   "/:id",
   requireRole("PUSKESMAS", "RS", "DINKES"),

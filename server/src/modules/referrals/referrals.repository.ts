@@ -52,15 +52,6 @@ export interface ReferralHistoryRow {
   received_at_server: Date | string;
 }
 
-export interface ClinicalSummaryRow {
-  id: string;
-  referral_id: string;
-  summary: string;
-  icd10_code: string | null;
-  decision_at_device: Date | string;
-  received_at_server: Date | string | null;
-}
-
 export interface FacilityRef {
   id: string;
   code: string;
@@ -265,14 +256,6 @@ export async function listHistoryForReferrals(
   if (referralIds.length === 0) return [];
   return db("referral_status_history")
     .whereIn("referral_id", referralIds)
-    .orderBy("received_at_server", "asc");
-}
-
-export async function listClinicalSummaries(
-  referralId: string,
-): Promise<ClinicalSummaryRow[]> {
-  return db("clinical_summaries")
-    .where({ referral_id: referralId })
     .orderBy("received_at_server", "asc");
 }
 

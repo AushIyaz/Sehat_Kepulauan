@@ -7,6 +7,7 @@ import {
   WEATHER_CODES,
 } from "../enums.js";
 import { checkMinimumDataset } from "../constants/minimum-dataset.js";
+import { followUpSchema } from "./followUp.schema.js";
 
 const facilityCodeSchema = z
   .string()
@@ -232,19 +233,68 @@ export const referralStatusHistorySchema = z.object({
 });
 export type ReferralStatusHistory = z.infer<typeof referralStatusHistorySchema>;
 
-/** Ringkasan klinis tersimpan (clinical_summaries). */
+/** Field terstruktur ringkasan klinis (tanpa PII identitas). */
+export const clinicalSummaryStructuredSchema = z.object({
+  chief_complaint: z.string().max(2000).optional(),
+  working_diagnosis: z.string().max(2000).optional(),
+  vital_signs: z.string().max(2000).optional(),
+  treatments_given: z.string().max(2000).optional(),
+});
+export type ClinicalSummaryStructured = z.infer<
+  typeof clinicalSummaryStructuredSchema
+>;
+
+/** Ringkasan klinis tersimpan (clinical_summaries, satu per rujukan). */
 export const clinicalSummarySchema = z.object({
   id: z.string().uuid(),
   referral_id: z.string().uuid(),
+  author_user_id: z.string().uuid().nullable(),
   summary: z.string(),
   icd10_code: z.string().nullable(),
+  structured: clinicalSummaryStructuredSchema.nullable(),
+  version: z.number().int().min(1),
   decision_at_device: z.string().datetime({ offset: true }),
   received_at_server: z.string().datetime({ offset: true }).nullable(),
+  created_at: z.string().datetime({ offset: true }),
+  updated_at: z.string().datetime({ offset: true }),
 });
 export type ClinicalSummary = z.infer<typeof clinicalSummarySchema>;
 
+/**
+ * PUT ringkasan klinis (RS tujuan). `base_version` opsional: bila dikirim
+ * dan tidak sama dengan versi server -> 409 (benturan edit lintas perangkat).
+ */
+export const upsertClinicalSummarySchema = z.object({
+  summary: z.string().trim().min(1).max(8000),
+  icd10_code: z
+    .string()
+    .trim()
+    .regex(/^[A-Z][0-9]{2}(\.[0-9A-Z]{1,4})?$/, "Kode ICD-10 tidak valid.")
+    .optional(),
+  structured: clinicalSummaryStructuredSchema.optional(),
+  base_version: z.number().int().min(1).optional(),
+  decision_at_device: z.string().datetime({ offset: true }),
+});
+export type UpsertClinicalSummaryInput = z.infer<
+  typeof upsertClinicalSummarySchema
+>;
+
+/** Prefill otomatis dari rujukan + demografi pasien (tanpa gawai pasien, BR-06). */
+export const clinicalSummaryPrefillSchema = z.object({
+  summary: z.string(),
+  icd10_code: z.string().nullable(),
+  structured: clinicalSummaryStructuredSchema,
+  sources: z.array(z.string()),
+  prefill_at: z.string().datetime({ offset: true }),
+});
+export type ClinicalSummaryPrefill = z.infer<
+  typeof clinicalSummaryPrefillSchema
+>;
+
 /** Detail rujukan lengkap + kelengkapan + riwayat. */
 export const referralDetailSchema = referralSummarySchema.extend({
+  from_facility_id: z.string().uuid(),
+  to_facility_id: z.string().uuid(),
   age_years: z.number().int().min(0).max(130).nullable(),
   sex: z.enum(["L", "P"]).nullable(),
   vital_signs: z.string().nullable(),
@@ -263,6 +313,7 @@ export const referralDetailSchema = referralSummarySchema.extend({
    * perangkat meleset) ke served_at; selalu >= 0. */
   wait_time_minutes: z.number().int().min(0).nullable(),
   clinical_summaries: z.array(clinicalSummarySchema),
+  follow_ups: z.array(followUpSchema),
   status_history: z.array(referralStatusHistorySchema),
 });
 export type ReferralDetail = z.infer<typeof referralDetailSchema>;

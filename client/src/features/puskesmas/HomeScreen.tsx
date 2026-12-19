@@ -7,10 +7,16 @@ import {
   ListChecks,
   TriangleAlert,
 } from "lucide-react";
-import type { AuthUser, ReferralCounts } from "@sehatkepulauan/shared";
+import type {
+  AuthUser,
+  FollowUpSummary,
+  ReferralCounts,
+} from "@sehatkepulauan/shared";
 import type { AppRouteId } from "../../routes/routes";
 import { authClient } from "../../lib/api";
 import { pesanGalat } from "../../lib/pesan";
+import { localFollowUpSummary } from "../../lib/sync-engine";
+import { requestTrackerTab } from "../../lib/uiIntent";
 import { Card, ErrorAlert, LoadingLine } from "../../components/ui";
 
 /**
@@ -25,6 +31,7 @@ export function HomeScreen({
   onNavigate: (route: AppRouteId) => void;
 }) {
   const [counts, setCounts] = useState<ReferralCounts | null>(null);
+  const [followUps, setFollowUps] = useState<FollowUpSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -37,10 +44,33 @@ export function HomeScreen({
       .catch((err: unknown) => {
         if (!cancelled) setError(pesanGalat(err));
       });
+
+    // Kartu 14 hari: server bila online, fallback cache terenkripsi offline.
+    const loadFollowUps = async () => {
+      if (navigator.onLine) {
+        try {
+          const data = await authClient.request<FollowUpSummary>(
+            "/follow-ups/summary",
+          );
+          if (!cancelled) setFollowUps(data);
+          return;
+        } catch {
+          // jatuh ke cache
+        }
+      }
+      const local = await localFollowUpSummary().catch(() => null);
+      if (!cancelled && local) setFollowUps(local);
+    };
+    void loadFollowUps();
     return () => {
       cancelled = true;
     };
   }, []);
+
+  function openFollowUps() {
+    requestTrackerTab("follow-up");
+    onNavigate("puskesmas-tracker");
+  }
 
   return (
     <div className="space-y-4">
@@ -103,11 +133,47 @@ export function HomeScreen({
             konflik menyusul di Iterasi 2.
           </p>
         </Card>
-        <Card title="Tindak lanjut 14 hari" description="Slot Iterasi 2">
-          <p className="mt-3 flex items-start gap-2 text-sm text-slate-500">
-            <CalendarClock aria-hidden size={18} className="mt-0.5 shrink-0" />
-            Daftar tindak lanjut pasien 14 hari terakhir menyusul.
-          </p>
+        <Card title="Tindak lanjut 14 hari" description="Rujuk balik RS">
+          {followUps ? (
+            <>
+              <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-lg bg-sky-50 p-2">
+                  <p className="text-xs text-sky-700">Aktif</p>
+                  <p data-testid="followup-aktif" className="text-xl font-bold text-sky-900">
+                    {followUps.aktif}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-amber-50 p-2">
+                  <p className="text-xs text-amber-700">Jatuh tempo</p>
+                  <p
+                    data-testid="followup-jatuh-tempo"
+                    className="text-xl font-bold text-amber-900"
+                  >
+                    {followUps.jatuh_tempo}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-teal-50 p-2">
+                  <p className="text-xs text-teal-700">Selesai</p>
+                  <p data-testid="followup-selesai" className="text-xl font-bold text-teal-900">
+                    {followUps.selesai}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={openFollowUps}
+                className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-teal-200 px-3 py-2 text-sm font-semibold text-teal-800 hover:bg-teal-50"
+              >
+                <CalendarClock aria-hidden size={16} />
+                Lihat Tugas Tindak Lanjut
+              </button>
+            </>
+          ) : (
+            <p className="mt-3 flex items-start gap-2 text-sm text-slate-500">
+              <CalendarClock aria-hidden size={18} className="mt-0.5 shrink-0" />
+              Memuat tindak lanjut…
+            </p>
+          )}
         </Card>
       </div>
 

@@ -6,7 +6,7 @@ import { defineConfig, devices } from "@playwright/test";
  * global-setup dan di-drop global-teardown.
  */
 export default defineConfig({
-  testDir: "./iteration-1",
+  testDir: ".",
   timeout: 90_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,

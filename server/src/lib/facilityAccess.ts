@@ -25,7 +25,7 @@ export function requireFacility(auth: AuthContext): string {
 /** 403 netral + audit wajib, tanpa detail pasien/faskes di body. */
 export async function denyFacilityAccess(
   auth: AuthContext,
-  resourceType: "PATIENT" | "REFERRAL",
+  resourceType: "PATIENT" | "REFERRAL" | "FOLLOW_UP",
   entityId: string | null,
   path: string,
 ): Promise<never> {

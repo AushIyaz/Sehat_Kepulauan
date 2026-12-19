@@ -1,5 +1,6 @@
 import {
   MAX_PAYLOAD_BYTES,
+  createFollowUpSchema,
   createPatientSchema,
   createReferralSchema,
   mergePatientSchema,
@@ -7,6 +8,8 @@ import {
   supplementReferralSchema,
   syncPullQuerySchema,
   syncPushRequestSchema,
+  updateFollowUpSchema,
+  upsertClinicalSummarySchema,
   type SyncPullItem,
   type SyncPushItem,
   type SyncPushResult,
@@ -24,6 +27,17 @@ import {
   updateReferralStatus,
 } from "../referrals/referrals.service.js";
 import { findReferralById } from "../referrals/referrals.repository.js";
+import {
+  toClinicalSummary,
+  upsertClinicalSummary,
+} from "../clinicalSummaries/clinicalSummaries.service.js";
+import { listSummariesForReferrals } from "../clinicalSummaries/clinicalSummaries.repository.js";
+import {
+  completeFollowUp,
+  createFollowUp,
+  toFollowUp,
+} from "../followUps/followUps.service.js";
+import { listFollowUpsForReferrals } from "../followUps/followUps.repository.js";
 import {
   listConflictRows,
   listPullRows,
@@ -47,10 +61,14 @@ const ITEM_ENDPOINT_PREFIX = "sync:item";
 const OPERATION_ORDER: Record<string, number> = {
   "PATIENT:CREATE": 0,
   "REFERRAL:CREATE": 1,
-  "REFERRAL:SUPPLEMENT": 2,
-  "REFERRAL:UPDATE_STATUS": 3,
-  "PATIENT:MERGE": 4,
-  "TRANSPORT_UPDATE:CREATE": 5,
+  "CLINICAL_SUMMARY:CREATE": 2,
+  "CLINICAL_SUMMARY:UPDATE": 2,
+  "FOLLOW_UP:CREATE": 3,
+  "REFERRAL:SUPPLEMENT": 4,
+  "REFERRAL:UPDATE_STATUS": 5,
+  "FOLLOW_UP:UPDATE": 6,
+  "PATIENT:MERGE": 7,
+  "TRANSPORT_UPDATE:CREATE": 8,
 };
 
 /** RBAC per item: sync memanggil service domain langsung, jadi dicek di sini. */
@@ -60,11 +78,15 @@ const OPERATION_ROLES: Record<string, readonly AuthContext["role"][]> = {
   "REFERRAL:SUPPLEMENT": ["PUSKESMAS"],
   "REFERRAL:UPDATE_STATUS": ["RS", "PUSKESMAS"],
   "PATIENT:MERGE": ["DINKES"],
+  "CLINICAL_SUMMARY:CREATE": ["RS"],
+  "CLINICAL_SUMMARY:UPDATE": ["RS"],
+  "FOLLOW_UP:CREATE": ["RS"],
+  "FOLLOW_UP:UPDATE": ["PUSKESMAS"],
   "TRANSPORT_UPDATE:CREATE": ["TRANSPORT"],
 };
 
 const SENSITIVE_SYNC_KEY =
-  /(password|passwd|pwd|token|secret|otp|authorization|cookie|recovery|totp|nik|contact|kontak|phone|telepon|email|alamat|address|full_?name|nama|birth|lahir)/i;
+  /(password|passwd|pwd|token|secret|otp|authorization|cookie|recovery|totp|nik|contact|kontak|phone|telepon|email|alamat|address|full_?name|nama|birth|lahir|summary|instruction|medication|note|structured|diagnosis|complaint|vital|treatment)/i;
 
 /** Sanitasi payload sebelum masuk `sync_conflicts` (tanpa PII/rahasia). */
 export function sanitizeSyncPayload(value: unknown, depth = 0): unknown {
@@ -375,6 +397,102 @@ async function processItem(
       }
     }
 
+    if (
+      item.entity_type === "CLINICAL_SUMMARY" &&
+      (item.operation === "CREATE" || item.operation === "UPDATE")
+    ) {
+      const parsed = upsertClinicalSummarySchema.safeParse({
+        ...item.payload,
+        decision_at_device: item.decision_at_device,
+      });
+      if (!parsed.success) {
+        return await finish({
+          ...baseResult(item),
+          message: "Payload ringkasan klinis tidak valid.",
+        });
+      }
+      try {
+        const summary = await upsertClinicalSummary(
+          item.entity_id,
+          parsed.data,
+          auth,
+        );
+        const referral = await findReferralById(item.entity_id);
+        return await finish({
+          ...baseResult(item),
+          accepted: true,
+          server_status: (referral?.status ?? null) as SyncPushResult["server_status"],
+          received_at_server: summary.received_at_server,
+          message: `Ringkasan klinis versi ${summary.version} tersimpan.`,
+        });
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409) {
+          return await finish(
+            await conflictFromError(error, item, "VERSION_MISMATCH"),
+          );
+        }
+        throw error;
+      }
+    }
+
+    if (item.entity_type === "FOLLOW_UP" && item.operation === "CREATE") {
+      const parsed = createFollowUpSchema.safeParse({
+        ...item.payload,
+        decision_at_device: item.decision_at_device,
+      });
+      if (!parsed.success) {
+        return await finish({
+          ...baseResult(item),
+          message: "Payload rujuk balik tidak valid.",
+        });
+      }
+      try {
+        const followUp = await createFollowUp(item.entity_id, parsed.data, auth);
+        return await finish({
+          ...baseResult(item),
+          accepted: true,
+          received_at_server: followUp.received_at_server,
+          message: `Tindak lanjut dibuat; jatuh tempo ${followUp.due_at}.`,
+        });
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409) {
+          return await finish(
+            await conflictFromError(error, item, "STATUS_COLLISION"),
+          );
+        }
+        throw error;
+      }
+    }
+
+    if (item.entity_type === "FOLLOW_UP" && item.operation === "UPDATE") {
+      const parsed = updateFollowUpSchema.safeParse({
+        ...item.payload,
+        decision_at_device: item.decision_at_device,
+      });
+      if (!parsed.success) {
+        return await finish({
+          ...baseResult(item),
+          message: "Payload penyelesaian tindak lanjut tidak valid.",
+        });
+      }
+      try {
+        const followUp = await completeFollowUp(item.entity_id, parsed.data, auth);
+        return await finish({
+          ...baseResult(item),
+          accepted: true,
+          received_at_server: followUp.completed_at,
+          message: `Tindak lanjut ditandai ${followUp.status}.`,
+        });
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409) {
+          return await finish(
+            await conflictFromError(error, item, "STATUS_COLLISION"),
+          );
+        }
+        throw error;
+      }
+    }
+
     return await finish({
       ...baseResult(item),
       message: "Kombinasi entity/operation belum didukung.",
@@ -496,6 +614,29 @@ export async function pullChanges(
     parsed.limit,
   );
 
+  // F5/F6: sertakan ringkasan klinis & tindak lanjut HANYA untuk peran
+  // klinis. TRANSPORT tidak pernah menerima field ini.
+  const candidateIds = rows.slice(0, parsed.limit).map((row) => row.id);
+  const [summaryRows, followUpRows] =
+    auth.role === "TRANSPORT"
+      ? [[], []]
+      : await Promise.all([
+          listSummariesForReferrals(candidateIds),
+          listFollowUpsForReferrals(candidateIds),
+        ]);
+  const summaryByReferral = new Map(
+    summaryRows.map((summary) => [summary.referral_id, summary]),
+  );
+  const followUpsByReferral = new Map<
+    string,
+    Awaited<ReturnType<typeof listFollowUpsForReferrals>>
+  >();
+  for (const followUp of followUpRows) {
+    const list = followUpsByReferral.get(followUp.referral_id) ?? [];
+    list.push(followUp);
+    followUpsByReferral.set(followUp.referral_id, list);
+  }
+
   const toItem = (row: (typeof rows)[number]): SyncPullItem => {
     const common = {
       id: row.id,
@@ -512,12 +653,15 @@ export async function pullChanges(
       updated_at: iso(row.updated_at) as string,
     };
     if (auth.role === "TRANSPORT") return common;
+    const summary = summaryByReferral.get(row.id);
     return {
       ...common,
       patient_id: row.patient_id,
       chief_complaint: row.chief_complaint ?? null,
       working_diagnosis: row.working_diagnosis ?? null,
       icd10_code: row.icd10_code ?? null,
+      clinical_summary: summary ? toClinicalSummary(summary) : null,
+      follow_ups: (followUpsByReferral.get(row.id) ?? []).map(toFollowUp),
     };
   };
 

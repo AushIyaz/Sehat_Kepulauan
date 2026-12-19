@@ -3,6 +3,7 @@ import { ChevronRight, RefreshCw, TriangleAlert } from "lucide-react";
 import {
   MINIMUM_DATASET,
   type AuthUser,
+  type FollowUp,
   type Icd10Code,
   type ReferralDetail,
   type ReferralSummary,
@@ -10,7 +11,12 @@ import {
 import { authClient } from "../../lib/api";
 import { fetchMaster } from "../../lib/masterCache";
 import { refreshQueueCounts } from "../../lib/network.store";
-import { enqueueMutation } from "../../lib/sync-engine";
+import {
+  enqueueMutation,
+  readCachedFollowUps,
+  updateCachedFollowUp,
+} from "../../lib/sync-engine";
+import { consumeTrackerTab, type TrackerTab } from "../../lib/uiIntent";
 import { pesanGalat } from "../../lib/pesan";
 import {
   Card,
@@ -36,6 +42,12 @@ const SUPPLEMENTABLE = [
   "treatments_given",
   "referral_reason",
 ] as const;
+
+const FOLLOW_UP_LABEL: Record<string, string> = {
+  DIPESAN: "Menunggu",
+  DILAKSANAKAN: "Dilaksanakan",
+  TIDAK_DILAKSANAKAN: "Tidak dilaksanakan",
+};
 
 const FIELD_LABEL: Record<(typeof SUPPLEMENTABLE)[number], string> = {
   age_years: "Usia (tahun)",
@@ -92,6 +104,46 @@ export function SupplementInput({
   );
 }
 
+export function TrackerTabs({
+  tab,
+  onChange,
+}: {
+  tab: TrackerTab;
+  onChange: (tab: TrackerTab) => void;
+}) {
+  const base = "min-h-11 rounded-lg px-3 py-2 text-sm font-semibold";
+  return (
+    <div className="flex gap-2" role="tablist" aria-label="Bagian pelacak">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={tab === "referral"}
+        onClick={() => onChange("referral")}
+        className={`${base} ${
+          tab === "referral"
+            ? "bg-teal-700 text-white"
+            : "border border-slate-300 text-slate-600 hover:bg-slate-50"
+        }`}
+      >
+        Rujukan
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={tab === "follow-up"}
+        onClick={() => onChange("follow-up")}
+        className={`${base} ${
+          tab === "follow-up"
+            ? "bg-teal-700 text-white"
+            : "border border-slate-300 text-slate-600 hover:bg-slate-50"
+        }`}
+      >
+        Tindak Lanjut 14 Hari
+      </button>
+    </div>
+  );
+}
+
 function missingFields(detail: ReferralDetail): (typeof SUPPLEMENTABLE)[number][] {
   const fields = new Set<string>();
   for (const kode of detail.missing_fields_pending) {
@@ -112,6 +164,17 @@ export function ReferralTrackerScreen({ user }: { user: AuthUser }) {
   const [supplementValues, setSupplementValues] = useState<Record<string, string>>({});
   const [supplementMessage, setSupplementMessage] = useState<string | null>(null);
   const [icd10Codes, setIcd10Codes] = useState<Icd10Code[]>([]);
+  const [tab, setTab] = useState<TrackerTab>(() => consumeTrackerTab());
+  const [followUps, setFollowUps] = useState<FollowUp[]>([]);
+  const [followUpCursor, setFollowUpCursor] = useState<string | null>(null);
+  const [followUpError, setFollowUpError] = useState<string | null>(null);
+  const [followUpMessage, setFollowUpMessage] = useState<string | null>(null);
+  const [followUpBusy, setFollowUpBusy] = useState(false);
+  const [completing, setCompleting] = useState<FollowUp | null>(null);
+  const [completionStatus, setCompletionStatus] = useState<
+    "DILAKSANAKAN" | "TIDAK_DILAKSANAKAN"
+  >("DILAKSANAKAN");
+  const [completionNotes, setCompletionNotes] = useState("");
 
   const load = useCallback(async (cursor?: string, append = false) => {
     setLoading(true);
@@ -141,6 +204,84 @@ export function ReferralTrackerScreen({ user }: { user: AuthUser }) {
       .then(setIcd10Codes)
       .catch(() => undefined);
   }, []);
+
+  const loadFollowUps = useCallback(async (cursor?: string, append = false) => {
+    setFollowUpError(null);
+    try {
+      if (!navigator.onLine) throw new TypeError("offline");
+      const query = new URLSearchParams({ limit: "20" });
+      if (cursor) query.set("cursor", cursor);
+      const page = await authClient.requestPage<FollowUp>(
+        `/follow-ups?${query.toString()}`,
+      );
+      setFollowUps((prev) => (append ? [...prev, ...page.data] : page.data));
+      setFollowUpCursor(page.pagination.nextCursor);
+    } catch (err) {
+      // Offline: tampilkan cache terenkripsi agar tetap akurat setelah reload.
+      if (err instanceof TypeError || !navigator.onLine) {
+        const cached = await readCachedFollowUps().catch(() => []);
+        if (!append) setFollowUps(cached);
+        setFollowUpCursor(null);
+      } else {
+        setFollowUpError(pesanGalat(err));
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab === "follow-up") void loadFollowUps();
+  }, [tab, loadFollowUps]);
+
+  async function submitCompletion(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!completing) return;
+    setFollowUpBusy(true);
+    setFollowUpError(null);
+    setFollowUpMessage(null);
+    const body = {
+      status: completionStatus,
+      ...(completionNotes.trim() ? { notes: completionNotes.trim() } : {}),
+      decision_at_device: new Date().toISOString(),
+    };
+    try {
+      if (!navigator.onLine) throw new TypeError("offline");
+      const updated = await authClient.request<FollowUp>(
+        `/follow-ups/${completing.id}`,
+        { method: "PATCH", body },
+      );
+      setFollowUps((prev) =>
+        prev.map((row) => (row.id === updated.id ? updated : row)),
+      );
+      setFollowUpMessage("Tindak lanjut ditandai selesai.");
+    } catch (err) {
+      if (err instanceof TypeError || !navigator.onLine) {
+        await enqueueMutation({
+          entityType: "FOLLOW_UP",
+          entityId: completing.id,
+          operation: "UPDATE",
+          payload: body,
+          decisionAtDevice: body.decision_at_device,
+        });
+        const optimistic = await updateCachedFollowUp(completing.id, {
+          status: completionStatus,
+          notes: completionNotes.trim() || completing.notes,
+        });
+        if (optimistic) {
+          setFollowUps((prev) =>
+            prev.map((row) => (row.id === optimistic.id ? optimistic : row)),
+          );
+        }
+        await refreshQueueCounts();
+        setFollowUpMessage("Tersimpan lokal — menunggu jaringan.");
+      } else {
+        setFollowUpError(pesanGalat(err));
+      }
+    } finally {
+      setFollowUpBusy(false);
+      setCompleting(null);
+      setCompletionNotes("");
+    }
+  }
 
   async function openDetail(id: string) {
     setDetailError(null);
@@ -207,8 +348,155 @@ export function ReferralTrackerScreen({ user }: { user: AuthUser }) {
 
   const fieldsToFill = detail ? missingFields(detail) : [];
 
+  if (tab === "follow-up") {
+    return (
+      <div className="space-y-4">
+        <TrackerTabs tab={tab} onChange={setTab} />
+        <Card
+          title="Tindak Lanjut 14 Hari"
+          description="Tugas rujuk balik dari RS untuk faskes asal Anda."
+          action={
+            <button
+              type="button"
+              onClick={() => void loadFollowUps()}
+              className="min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-600 hover:bg-slate-50"
+            >
+              Muat ulang
+            </button>
+          }
+        >
+          <ErrorAlert message={followUpError} />
+          {followUpMessage ? (
+            <p className="mt-2 rounded-lg bg-teal-50 px-3 py-2 text-sm text-teal-800">
+              {followUpMessage}
+            </p>
+          ) : null}
+          <ul className="mt-3 divide-y divide-slate-100">
+            {followUps.map((row) => {
+              const overdue =
+                row.status === "DIPESAN" && Date.parse(row.due_at) < Date.now();
+              const final = ["DILAKSANAKAN", "TIDAK_DILAKSANAKAN"].includes(
+                row.status,
+              );
+              return (
+                <li key={row.id} className="py-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="mr-auto font-medium text-slate-800">
+                      {row.referral_code ?? row.referral_id.slice(0, 8)}
+                    </p>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                        final
+                          ? "bg-teal-50 text-teal-700"
+                          : overdue
+                            ? "bg-rose-100 text-rose-700"
+                            : "bg-sky-50 text-sky-700"
+                      }`}
+                    >
+                      {overdue ? "Jatuh tempo" : FOLLOW_UP_LABEL[row.status] ?? row.status}
+                    </span>
+                    <span className="text-xs text-slate-500">
+                      Due: {new Date(row.due_at).toLocaleDateString("id-ID")}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-sm text-slate-700">{row.instructions}</p>
+                  {row.medication_plan ? (
+                    <p className="text-xs text-slate-500">Obat: {row.medication_plan}</p>
+                  ) : null}
+                  {row.control_date ? (
+                    <p className="text-xs text-slate-500">
+                      Kontrol: {row.control_date}
+                    </p>
+                  ) : null}
+                  {final ? (
+                    <p className="mt-1 text-xs text-teal-700">
+                      Selesai: {FOLLOW_UP_LABEL[row.status]}
+                      {row.notes ? ` · ${row.notes}` : ""}
+                    </p>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setCompleting(row)}
+                      className="mt-2 min-h-11 rounded-lg bg-teal-700 px-3 py-2 text-sm font-semibold text-white hover:bg-teal-800"
+                    >
+                      Tandai Selesai
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {followUps.length === 0 ? (
+            <div className="mt-3">
+              <EmptyState message="Belum ada tugas tindak lanjut untuk faskes Anda." />
+            </div>
+          ) : null}
+          {followUpCursor ? (
+            <button
+              type="button"
+              onClick={() => void loadFollowUps(followUpCursor, true)}
+              className="mt-3 min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-600 hover:bg-slate-50"
+            >
+              Muat berikutnya
+            </button>
+          ) : null}
+        </Card>
+
+        {completing ? (
+          <Card
+            title="Selesaikan Tindak Lanjut"
+            description={completing.referral_code ?? completing.referral_id}
+          >
+            <form className="space-y-3" onSubmit={submitCompletion}>
+              <label className="block text-sm font-medium text-slate-700">
+                Status akhir
+                <select
+                  className="mt-1 block min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2"
+                  value={completionStatus}
+                  onChange={(e) =>
+                    setCompletionStatus(
+                      e.target.value as "DILAKSANAKAN" | "TIDAK_DILAKSANAKAN",
+                    )
+                  }
+                >
+                  <option value="DILAKSANAKAN">Dilaksanakan</option>
+                  <option value="TIDAK_DILAKSANAKAN">Tidak dilaksanakan</option>
+                </select>
+              </label>
+              <label className="block text-sm font-medium text-slate-700">
+                Catatan (opsional)
+                <textarea
+                  className="mt-1 block min-h-20 w-full rounded-lg border border-slate-300 px-3 py-2"
+                  value={completionNotes}
+                  onChange={(e) => setCompletionNotes(e.target.value)}
+                />
+              </label>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCompleting(null)}
+                  className="min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-600"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={followUpBusy}
+                  className="min-h-11 rounded-lg bg-teal-700 px-3 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+                >
+                  {followUpBusy ? "Menyimpan…" : "Simpan"}
+                </button>
+              </div>
+            </form>
+          </Card>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
+      <TrackerTabs tab={tab} onChange={setTab} />
       <Card
         title="Pelacak Rujukan"
         description={`Rujukan dari ${facilityLabel(user)} (PUSKESMAS) dengan paginasi kursor.`}

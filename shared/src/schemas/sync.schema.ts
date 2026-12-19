@@ -5,6 +5,8 @@ import {
   cursorPageQuerySchema,
   successListSchema,
 } from "./common.schema.js";
+import { clinicalSummarySchema } from "./referral.schema.js";
+import { followUpSchema } from "./followUp.schema.js";
 
 /**
  * Kontrak sinkronisasi F7. Antrean `sync_queue` hidup HANYA di IndexedDB
@@ -15,12 +17,15 @@ import {
 export const SYNC_ENTITY_TYPES = [
   "PATIENT",
   "REFERRAL",
+  "CLINICAL_SUMMARY",
+  "FOLLOW_UP",
   "TRANSPORT_UPDATE",
 ] as const;
 export type SyncEntityType = (typeof SYNC_ENTITY_TYPES)[number];
 
 export const SYNC_OPERATIONS = [
   "CREATE",
+  "UPDATE",
   "UPDATE_STATUS",
   "SUPPLEMENT",
   "MERGE",
@@ -96,6 +101,9 @@ export const syncPullItemSchema = z.object({
   chief_complaint: z.string().nullable().optional(),
   working_diagnosis: z.string().nullable().optional(),
   icd10_code: z.string().nullable().optional(),
+  /** F5/F6: tidak pernah ada untuk TRANSPORT. */
+  clinical_summary: clinicalSummarySchema.nullable().optional(),
+  follow_ups: z.array(followUpSchema).optional(),
 });
 export type SyncPullItem = z.infer<typeof syncPullItemSchema>;
 

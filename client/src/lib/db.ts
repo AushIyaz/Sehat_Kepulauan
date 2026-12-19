@@ -15,8 +15,18 @@ import {
  * Item antrean minimal dipertahankan 72 jam sebelum boleh kedaluwarsa.
  */
 
-export type SyncEntityType = "PATIENT" | "REFERRAL" | "TRANSPORT_UPDATE";
-export type SyncOperation = "CREATE" | "UPDATE_STATUS" | "SUPPLEMENT" | "MERGE";
+export type SyncEntityType =
+  | "PATIENT"
+  | "REFERRAL"
+  | "CLINICAL_SUMMARY"
+  | "FOLLOW_UP"
+  | "TRANSPORT_UPDATE";
+export type SyncOperation =
+  | "CREATE"
+  | "UPDATE"
+  | "UPDATE_STATUS"
+  | "SUPPLEMENT"
+  | "MERGE";
 export type SyncQueueStatus =
   | "PENDING"
   | "SYNCING"
@@ -64,6 +74,19 @@ export interface ReferralCacheRow extends EncryptedCacheRow {
   urgency: string;
 }
 
+/** F5: satu ringkasan klinis per rujukan (ciphertext). */
+export interface ClinicalSummaryCacheRow extends EncryptedCacheRow {
+  referralId: string;
+}
+
+/** F6: tindak lanjut; metadata operasional untuk hitungan offline. */
+export interface FollowUpCacheRow extends EncryptedCacheRow {
+  referralId: string;
+  facilityId: string;
+  status: string;
+  dueAt: number;
+}
+
 export class SehatKepulauanDB extends Dexie {
   syncQueue!: Table<SyncQueueItem, number>;
   masterFacilities!: Table<Facility, string>;
@@ -71,6 +94,8 @@ export class SehatKepulauanDB extends Dexie {
   masterIcd10!: Table<Icd10Code, string>;
   patientsCache!: Table<EncryptedCacheRow, string>;
   referralsCache!: Table<ReferralCacheRow, string>;
+  clinicalSummariesCache!: Table<ClinicalSummaryCacheRow, string>;
+  followUpsCache!: Table<FollowUpCacheRow, string>;
   syncMeta!: Table<SyncMetaEntry, string>;
 
   constructor() {
@@ -94,6 +119,19 @@ export class SehatKepulauanDB extends Dexie {
         // kompatibel dengan v2; data master/pasien belum ada.
         await tx.table("syncQueue").clear();
       });
+    // v3 (F5/F6): tabel baru; seluruh data v2 dipertahankan.
+    this.version(3).stores({
+      syncQueue:
+        "++id, &idempotencyKey, clientMutationId, entityType, entityId, operation, status, nextRetryAt, expiresAt",
+      masterFacilities: "code",
+      masterVillages: "code",
+      masterIcd10: "code",
+      patientsCache: "id, updatedAt",
+      referralsCache: "id, referralCode, status, urgency, updatedAt",
+      clinicalSummariesCache: "id, referralId, updatedAt",
+      followUpsCache: "id, referralId, facilityId, status, dueAt, updatedAt",
+      syncMeta: "key",
+    });
   }
 }
 

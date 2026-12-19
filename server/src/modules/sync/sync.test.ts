@@ -356,6 +356,146 @@ describe("sync F7", () => {
     expect((await request(h.app).get("/api/v1/sync/conflicts")).status).toBe(401);
   }, 60_000);
 
+  it("F5/F6: push ringkasan (base_version conflict) & tindak lanjut, lalu pull menyertakannya", async () => {
+    const patientId = randomUUID();
+    const referralId = randomUUID();
+    const created = await push(tokens.pkm, [
+      patientItem(patientId),
+      referralItem(patientId, referralId),
+    ]);
+    expect(created.body.data.accepted_count).toBe(2);
+
+    const summaryItem = (summary: string, baseVersion?: number) => ({
+      client_mutation_id: randomUUID(),
+      idempotency_key: randomUUID(),
+      entity_type: "CLINICAL_SUMMARY",
+      operation: baseVersion ? "UPDATE" : "CREATE",
+      entity_id: referralId,
+      decision_at_device: "2026-01-05T08:00:00+09:00",
+      payload: {
+        summary,
+        icd10_code: "A09.9",
+        ...(baseVersion ? { base_version: baseVersion } : {}),
+      },
+    });
+    const first = await push(tokens.rs, [summaryItem("Ringkasan v1 (sintetis)")]);
+    expect(first.body.data.accepted_count).toBe(1);
+    const second = await push(tokens.rs, [
+      summaryItem("Ringkasan v2 (sintetis)", 1),
+    ]);
+    expect(second.body.data.accepted_count).toBe(1);
+    const stale = await push(tokens.rs, [
+      summaryItem("Ringkasan basi (sintetis)", 1),
+    ]);
+    expect(stale.body.data.conflict_count).toBe(1);
+    expect(stale.body.data.results[0].conflict_type).toBe("VERSION_MISMATCH");
+    const conflictRow = await h.db("sync_conflicts")
+      .where({ entity_id: referralId, conflict_type: "VERSION_MISMATCH" })
+      .first();
+    expect(conflictRow).toBeTruthy();
+    expect(JSON.stringify(conflictRow)).not.toContain("Ringkasan v");
+
+    // Selesaikan layanan via sync (RS), lalu buat rujuk balik.
+    for (const status of ["CONFIRMED", "IN_TRANSIT", "ARRIVED", "SERVED"]) {
+      const res = await push(tokens.rs, [
+        {
+          client_mutation_id: randomUUID(),
+          idempotency_key: randomUUID(),
+          entity_type: "REFERRAL",
+          operation: "UPDATE_STATUS",
+          entity_id: referralId,
+          decision_at_device: "2026-01-05T09:00:00+09:00",
+          payload: { status },
+        },
+      ]);
+      expect(res.body.data.accepted_count, JSON.stringify(res.body)).toBe(1);
+    }
+
+    const followUpId = randomUUID();
+    const followUp = await push(tokens.rs, [
+      {
+        client_mutation_id: randomUUID(),
+        idempotency_key: randomUUID(),
+        entity_type: "FOLLOW_UP",
+        operation: "CREATE",
+        entity_id: referralId,
+        decision_at_device: "2026-01-05T10:00:00+09:00",
+        payload: {
+          follow_up_id: followUpId,
+          instructions: "Kontrol 14 hari (sintetis)",
+          medication_plan: "Obat uji (sintetis)",
+        },
+      },
+    ]);
+    expect(followUp.body.data.accepted_count, JSON.stringify(followUp.body)).toBe(1);
+
+    const complete = await push(tokens.pkm, [
+      {
+        client_mutation_id: randomUUID(),
+        idempotency_key: randomUUID(),
+        entity_type: "FOLLOW_UP",
+        operation: "UPDATE",
+        entity_id: followUpId,
+        decision_at_device: "2026-01-06T10:00:00+09:00",
+        payload: { status: "DILAKSANAKAN", notes: "Selesai (sintetis)" },
+      },
+    ]);
+    expect(complete.body.data.accepted_count, JSON.stringify(complete.body)).toBe(1);
+
+    const finalConflict = await push(tokens.pkm, [
+      {
+        client_mutation_id: randomUUID(),
+        idempotency_key: randomUUID(),
+        entity_type: "FOLLOW_UP",
+        operation: "UPDATE",
+        entity_id: followUpId,
+        decision_at_device: "2026-01-06T11:00:00+09:00",
+        payload: { status: "TIDAK_DILAKSANAKAN" },
+      },
+    ]);
+    expect(finalConflict.body.data.conflict_count).toBe(1);
+    expect(finalConflict.body.data.results[0].conflict_type).toBe("STATUS_COLLISION");
+
+    const rsPull = await request(h.app)
+      .get("/api/v1/sync/pull?limit=50")
+      .set("Authorization", `Bearer ${tokens.rs}`);
+    expect(rsPull.status).toBe(200);
+    const rsItem = (rsPull.body.data as {
+      id: string;
+      clinical_summary?: { version: number } | null;
+      follow_ups?: { id: string; status: string }[];
+    }[]).find((item) => item.id === referralId);
+    expect(rsItem?.clinical_summary?.version).toBe(2);
+    expect(
+      rsItem?.follow_ups?.some(
+        (row) => row.id === followUpId && row.status === "DILAKSANAKAN",
+      ),
+    ).toBe(true);
+    const f5f6PullBytes = Buffer.byteLength(JSON.stringify(rsPull.body), "utf8");
+    console.log(`  Sync pull F5/F6 payload: ${f5f6PullBytes} bytes`);
+    expect(f5f6PullBytes).toBeLessThanOrEqual(50 * 1024);
+
+    // TRANSPORT: tidak pernah menerima field klinis/follow-up.
+    const transportPull = await request(h.app)
+      .get("/api/v1/sync/pull?limit=50")
+      .set("Authorization", `Bearer ${tokens.transport}`);
+    expect(transportPull.status).toBe(200);
+    for (const item of transportPull.body.data as Record<string, unknown>[]) {
+      expect(item.status).toBe("CONFIRMED");
+      expect(item).not.toHaveProperty("clinical_summary");
+      expect(item).not.toHaveProperty("follow_ups");
+      expect(item).not.toHaveProperty("patient_id");
+    }
+
+    const audits = await h.db("audit_logs").whereIn("action", [
+      "CLINICAL_SUMMARY_CREATED",
+      "CLINICAL_SUMMARY_UPDATED",
+      "FOLLOW_UP_CREATED",
+      "FOLLOW_UP_COMPLETED",
+    ]);
+    expect(new Set(audits.map((row: { action: string }) => row.action)).size).toBe(4);
+  }, 180_000);
+
   it("payload batch > 50 KB ditolak 413", async () => {
     const res = await push(tokens.pkm, [
       {

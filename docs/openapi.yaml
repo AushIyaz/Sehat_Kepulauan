@@ -599,6 +599,8 @@ components:
         - type: object
           required: [age_years, sex, vital_signs, treatments_given, referral_reason, clinical_notes, missing_fields_pending, clinical_completeness_pct, rejection_reason_code, rejection_alternative, rejection_note, confirmed_at, arrived_at, served_at, wait_time_minutes, clinical_summaries, status_history]
           properties:
+            from_facility_id: { type: string, format: uuid }
+            to_facility_id: { type: string, format: uuid }
             age_years: { type: integer, nullable: true }
             sex: { type: string, enum: [L, P], nullable: true }
             vital_signs: { type: string, nullable: true }

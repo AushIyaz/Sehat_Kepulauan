@@ -25,7 +25,9 @@ test("PUSKESMAS offline: simpan lokal terenkripsi, reload offline, lalu sync tan
   await page.getByLabel("Username").fill("e2e.pkm");
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Masuk" }).click();
-  await page.getByRole("button", { name: "Rujukan Baru" }).click();
+  await page
+    .getByRole("button", { name: "Rujukan Baru", exact: true })
+    .click();
   await expect(page.getByRole("option", { name: /RS Umum Contoh/ })).toBeAttached();
 
   await page.getByLabel("Nama lengkap").fill("Pasien Offline E2E");
