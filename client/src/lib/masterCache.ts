@@ -1,71 +1,94 @@
 import type { Pagination } from "@sehatkepulauan/shared";
+import type { Table } from "dexie";
 import { authClient } from "./api";
+import { db, ensureDbOpen, withDbRetry } from "./db";
 
 /**
- * Cache data master di localStorage dengan validasi ETag/If-None-Match.
- * Data master tidak mengandung PII pasien, jadi aman dipersistenkan;
- * respons 304 memakai cache lama tanpa mengunduh ulang body.
+ * Cache data master di Dexie (`master_facilities`/`master_villages`/
+ * `master_icd10`) dengan validasi ETag/If-None-Match. Tidak ada duplikasi
+ * cache di localStorage; ETag disimpan di `sync_meta`.
+ * Data master tidak mengandung PII pasien sehingga boleh tersimpan
+ * sebagai plaintext terstruktur.
  */
 type MasterKey = "facilities" | "villages" | "icd10";
 
-interface CacheEntry<T> {
-  etag: string;
-  data: T;
-  savedAt: number;
+interface CodeRow {
+  code: string;
 }
 
-const PREFIX = "sehatkepulauan.master.";
-const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const ETAG_PREFIX = "masterEtag:";
+const LEGACY_PREFIX = "sehatkepulauan.master.";
 
-function storage(): Storage | null {
-  try {
-    return globalThis.localStorage ?? null;
-  } catch {
-    return null;
-  }
-}
-
-function read<T>(key: MasterKey): CacheEntry<T> | null {
-  const store = storage();
-  if (!store) return null;
-  try {
-    const raw = store.getItem(`${PREFIX}${key}`);
-    if (!raw) return null;
-    const entry = JSON.parse(raw) as CacheEntry<T>;
-    if (Date.now() - entry.savedAt > MAX_AGE_MS) return null;
-    return entry;
-  } catch {
-    return null;
-  }
-}
-
-function write<T>(key: MasterKey, entry: CacheEntry<T>): void {
-  try {
-    storage()?.setItem(`${PREFIX}${key}`, JSON.stringify(entry));
-  } catch {
-    // Kuota penuh/mode privat: cache opsional, data tetap dipakai di memory.
-  }
+function tableFor(key: MasterKey): Table<CodeRow, string> {
+  const table =
+    key === "facilities"
+      ? db.masterFacilities
+      : key === "villages"
+        ? db.masterVillages
+        : db.masterIcd10;
+  return table as unknown as Table<CodeRow, string>;
 }
 
 export async function fetchMaster<T>(key: MasterKey, limit = 50): Promise<T[]> {
-  const cached = read<T[]>(key);
+  await ensureDbOpen();
+  const table = tableFor(key);
+  const { etag, cached } = await withDbRetry(async () => ({
+    etag: (await db.syncMeta.get(`${ETAG_PREFIX}${key}`))?.value as
+      | string
+      | undefined,
+    cached: (await table.toArray()) as T[],
+  }));
   const result = await authClient.requestConditional<{
     data: T[];
     pagination: Pagination;
-  }>(`/master/${key}?limit=${limit}`, cached?.etag);
+  }>(`/master/${key}?limit=${limit}`, etag);
 
-  if (result.notModified && cached) return cached.data;
+  if (result.notModified && cached.length > 0) return cached;
   const data = result.body?.data ?? [];
-  if (result.etag) {
-    write(key, { etag: result.etag, data, savedAt: Date.now() });
-  }
+  await withDbRetry(() =>
+    db.transaction("rw", table, db.syncMeta, async () => {
+      await table.clear();
+      await table.bulkPut(data as unknown as CodeRow[]);
+      if (result.etag) {
+        await db.syncMeta.put({
+          key: `${ETAG_PREFIX}${key}`,
+          value: result.etag,
+          updatedAt: Date.now(),
+        });
+      }
+    }),
+  );
   return data;
 }
 
-export function clearMasterCache(): void {
-  const store = storage();
-  if (!store) return;
-  for (const key of ["facilities", "villages", "icd10"] as const) {
-    store.removeItem(`${PREFIX}${key}`);
+export async function clearMasterCache(): Promise<void> {
+  await withDbRetry(() =>
+    db.transaction(
+      "rw",
+      db.masterFacilities,
+      db.masterVillages,
+      db.masterIcd10,
+      db.syncMeta,
+      async () => {
+        await db.masterFacilities.clear();
+        await db.masterVillages.clear();
+        await db.masterIcd10.clear();
+        await db.syncMeta.bulkDelete(
+          (["facilities", "villages", "icd10"] as const).map(
+            (key) => `${ETAG_PREFIX}${key}`,
+          ),
+        );
+      },
+    ),
+  );
+  try {
+    const store = globalThis.localStorage;
+    if (store) {
+      for (const key of ["facilities", "villages", "icd10"]) {
+        store.removeItem(`${LEGACY_PREFIX}${key}`);
+      }
+    }
+  } catch {
+    // Storage opsional.
   }
 }

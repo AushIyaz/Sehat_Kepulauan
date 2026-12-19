@@ -30,6 +30,7 @@ const USER = {
   role: "DINKES" as const,
   facility_id: null,
   facility_type: null,
+  facility_code: null,
   mfa_enabled: false,
 };
 

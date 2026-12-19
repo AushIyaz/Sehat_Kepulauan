@@ -17,7 +17,11 @@ import {
   StatusBadge,
   UrgencyBadge,
 } from "../../components/ui";
-import { missingElementLabel, STATUS_LABEL } from "../../lib/referralLabels";
+import {
+  facilityLabel,
+  missingElementLabel,
+  STATUS_LABEL,
+} from "../../lib/referralLabels";
 
 const NEXT_ACTION: Partial<Record<ReferralStatus, { status: ReferralStatus; label: string }>> = {
   SENT: { status: "CONFIRMED", label: "Konfirmasi / Terima" },
@@ -119,7 +123,7 @@ export function ClinicalReviewScreen({ user }: { user: AuthUser }) {
     <div className="space-y-4">
       <Card
         title="Telaah Klinis"
-        description={`RS ${user.username} · rujukan menuju faskes Anda.`}
+        description={`RS ${facilityLabel(user)} · rujukan menuju faskes Anda.`}
         action={
           <button
             type="button"
@@ -154,6 +158,7 @@ export function ClinicalReviewScreen({ user }: { user: AuthUser }) {
                 <UrgencyBadge
                   urgency={row.urgency}
                   emergency={row.is_emergency_override}
+                  completenessPct={row.clinical_completeness_pct}
                 />
                 <StatusBadge status={row.status} />
               </button>
@@ -175,6 +180,7 @@ export function ClinicalReviewScreen({ user }: { user: AuthUser }) {
             <UrgencyBadge
               urgency={detail.urgency}
               emergency={detail.is_emergency_override}
+              completenessPct={detail.clinical_completeness_pct}
             />
             <span className="flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
               <Clock aria-hidden size={12} />

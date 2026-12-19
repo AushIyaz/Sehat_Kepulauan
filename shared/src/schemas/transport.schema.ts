@@ -32,6 +32,8 @@ export const transportAssignmentSummarySchema = z
   .object({
     id: z.string().uuid(),
     referral_id: z.string().uuid(),
+    /** Kode rujukan manusiawi (bukan potongan UUID) untuk UI Transport. */
+    referral_code: z.string(),
     status: z.enum(REFERRAL_STATUSES),
     from_facility_code: z.string(),
     to_facility_code: z.string(),

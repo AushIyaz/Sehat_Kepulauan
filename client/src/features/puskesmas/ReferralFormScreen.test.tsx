@@ -49,6 +49,7 @@ const user: AuthUser = {
   role: "PUSKESMAS",
   facility_id: FACILITY_ID,
   facility_type: "PUSKESMAS",
+  facility_code: "PKM-UJI-01",
   mfa_enabled: false,
 };
 
@@ -76,6 +77,29 @@ describe("ReferralFormScreen", () => {
     expect(screen.getByLabelText("Nama lengkap")).toHaveValue("Ahmad Fauzi");
     expect(screen.getByLabelText("Keluhan utama")).toHaveValue("Demam tinggi");
     expect(api.request).not.toHaveBeenCalled();
+  });
+
+  it("tombol Periksa Duplikat nonaktif sampai nama + NIK/tanggal lahir/usia terisi", async () => {
+    render(
+      <ReferralFormScreen
+        user={user}
+        onNavigate={() => undefined}
+        api={{ request: vi.fn() } as never}
+      />,
+    );
+    await screen.findByRole("option", { name: /RS Uji/ });
+    const button = screen.getByRole("button", { name: "Periksa Duplikat" });
+    expect(button).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText("Nama lengkap"), {
+      target: { value: "Ahmad Fauzi" },
+    });
+    expect(button).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText(/^NIK \(opsional\)/), {
+      target: { value: "3201010101900001" },
+    });
+    expect(button).toBeEnabled();
   });
 
   it("toggle darurat menampilkan mode merah dan tombol kirim darurat", async () => {

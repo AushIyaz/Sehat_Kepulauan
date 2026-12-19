@@ -3,10 +3,14 @@ import { ChevronRight, RefreshCw, TriangleAlert } from "lucide-react";
 import {
   MINIMUM_DATASET,
   type AuthUser,
+  type Icd10Code,
   type ReferralDetail,
   type ReferralSummary,
 } from "@sehatkepulauan/shared";
 import { authClient } from "../../lib/api";
+import { fetchMaster } from "../../lib/masterCache";
+import { refreshQueueCounts } from "../../lib/network.store";
+import { enqueueMutation } from "../../lib/sync-engine";
 import { pesanGalat } from "../../lib/pesan";
 import {
   Card,
@@ -16,7 +20,11 @@ import {
   StatusBadge,
   UrgencyBadge,
 } from "../../components/ui";
-import { missingElementLabel, STATUS_LABEL } from "../../lib/referralLabels";
+import {
+  facilityLabel,
+  missingElementLabel,
+  STATUS_LABEL,
+} from "../../lib/referralLabels";
 
 const SUPPLEMENTABLE = [
   "age_years",
@@ -40,6 +48,50 @@ const FIELD_LABEL: Record<(typeof SUPPLEMENTABLE)[number], string> = {
   referral_reason: "Alasan rujukan",
 };
 
+/** Input supplement per field; ICD-10 memakai dropdown master, bukan teks. */
+export function SupplementInput({
+  field,
+  value,
+  icd10Codes,
+  onChange,
+}: {
+  field: (typeof SUPPLEMENTABLE)[number];
+  value: string;
+  icd10Codes: Icd10Code[];
+  onChange: (value: string) => void;
+}) {
+  const className =
+    "mt-1 block min-h-11 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm";
+  if (field === "sex") {
+    return (
+      <select className={className} value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">Pilih…</option>
+        <option value="L">Laki-laki</option>
+        <option value="P">Perempuan</option>
+      </select>
+    );
+  }
+  if (field === "icd10_code") {
+    return (
+      <select className={className} value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">Pilih ICD-10…</option>
+        {icd10Codes.map((code) => (
+          <option key={code.code} value={code.code}>
+            {code.code} — {code.description}
+          </option>
+        ))}
+      </select>
+    );
+  }
+  return (
+    <input
+      className={className}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  );
+}
+
 function missingFields(detail: ReferralDetail): (typeof SUPPLEMENTABLE)[number][] {
   const fields = new Set<string>();
   for (const kode of detail.missing_fields_pending) {
@@ -59,6 +111,7 @@ export function ReferralTrackerScreen({ user }: { user: AuthUser }) {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [supplementValues, setSupplementValues] = useState<Record<string, string>>({});
   const [supplementMessage, setSupplementMessage] = useState<string | null>(null);
+  const [icd10Codes, setIcd10Codes] = useState<Icd10Code[]>([]);
 
   const load = useCallback(async (cursor?: string, append = false) => {
     setLoading(true);
@@ -81,6 +134,13 @@ export function ReferralTrackerScreen({ user }: { user: AuthUser }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    // Dropdown ICD-10 dari master cache (sama seperti Rujukan Baru).
+    void fetchMaster<Icd10Code>("icd10")
+      .then(setIcd10Codes)
+      .catch(() => undefined);
+  }, []);
 
   async function openDetail(id: string) {
     setDetailError(null);
@@ -105,6 +165,26 @@ export function ReferralTrackerScreen({ user }: { user: AuthUser }) {
       if (value.trim() === "") continue;
       body[key] = key === "age_years" ? Number(value) : value;
     }
+
+    const queueLocally = async () => {
+      await enqueueMutation({
+        entityType: "REFERRAL",
+        entityId: detail.id,
+        operation: "SUPPLEMENT",
+        payload: body,
+        decisionAtDevice: String(body.decision_at_device),
+      });
+      await refreshQueueCounts();
+      setSupplementValues({});
+      setSupplementMessage(
+        "Tersimpan lokal — menunggu jaringan. Data susulan dikirim otomatis saat online.",
+      );
+    };
+
+    if (!navigator.onLine) {
+      await queueLocally().catch((err: unknown) => setDetailError(pesanGalat(err)));
+      return;
+    }
     try {
       const updated = await authClient.request<ReferralDetail>(
         `/referrals/${detail.id}/supplement`,
@@ -115,7 +195,13 @@ export function ReferralTrackerScreen({ user }: { user: AuthUser }) {
       setSupplementMessage("Data susulan tersimpan. Kelengkapan diperbarui.");
       await load();
     } catch (err) {
-      setDetailError(pesanGalat(err));
+      if (err instanceof TypeError) {
+        await queueLocally().catch((saveErr: unknown) =>
+          setDetailError(pesanGalat(saveErr)),
+        );
+      } else {
+        setDetailError(pesanGalat(err));
+      }
     }
   }
 
@@ -125,7 +211,7 @@ export function ReferralTrackerScreen({ user }: { user: AuthUser }) {
     <div className="space-y-4">
       <Card
         title="Pelacak Rujukan"
-        description={`Rujukan dari ${user.username} (PUSKESMAS) dengan paginasi kursor.`}
+        description={`Rujukan dari ${facilityLabel(user)} (PUSKESMAS) dengan paginasi kursor.`}
         action={
           <button
             type="button"
@@ -167,6 +253,7 @@ export function ReferralTrackerScreen({ user }: { user: AuthUser }) {
                   <UrgencyBadge
                     urgency={row.urgency}
                     emergency={row.is_emergency_override}
+                    completenessPct={row.clinical_completeness_pct}
                   />
                   <StatusBadge status={row.status} />
                   <ChevronRight aria-hidden size={16} className="text-slate-400" />
@@ -256,33 +343,17 @@ export function ReferralTrackerScreen({ user }: { user: AuthUser }) {
                 {fieldsToFill.map((field) => (
                   <label key={field} className="text-xs font-medium text-slate-600">
                     {FIELD_LABEL[field]}
-                    {field === "sex" ? (
-                      <select
-                        className="mt-1 block min-h-11 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm"
-                        value={supplementValues[field] ?? ""}
-                        onChange={(e) =>
-                          setSupplementValues((prev) => ({
-                            ...prev,
-                            [field]: e.target.value,
-                          }))
-                        }
-                      >
-                        <option value="">Pilih…</option>
-                        <option value="L">Laki-laki</option>
-                        <option value="P">Perempuan</option>
-                      </select>
-                    ) : (
-                      <input
-                        className="mt-1 block min-h-11 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm"
-                        value={supplementValues[field] ?? ""}
-                        onChange={(e) =>
-                          setSupplementValues((prev) => ({
-                            ...prev,
-                            [field]: e.target.value,
-                          }))
-                        }
-                      />
-                    )}
+                    <SupplementInput
+                      field={field}
+                      value={supplementValues[field] ?? ""}
+                      icd10Codes={icd10Codes}
+                      onChange={(value) =>
+                        setSupplementValues((prev) => ({
+                          ...prev,
+                          [field]: value,
+                        }))
+                      }
+                    />
                   </label>
                 ))}
               </div>

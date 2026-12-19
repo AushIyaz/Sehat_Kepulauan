@@ -1,7 +1,18 @@
 import { Router } from "express";
-import { requireIdempotencyKey } from "../../middleware/idempotency.js";
-import { getSyncConflicts, postSyncPush } from "./sync.controller.js";
+import { requireAuth, requireRole } from "../../middleware/auth.js";
+import { idempotency } from "../../middleware/idempotency.js";
+import {
+  getSyncConflicts,
+  getSyncPull,
+  postSyncPush,
+} from "./sync.controller.js";
 
+/**
+ * Sinkronisasi F7. Semua endpoint butuh sesi; push wajib Idempotency-Key
+ * berbasis DB. Konflik hanya dibuka untuk DINKES (bukan audit global RS).
+ */
 export const syncRouter = Router();
-syncRouter.get("/conflicts", getSyncConflicts);
-syncRouter.post("/push", requireIdempotencyKey, postSyncPush);
+syncRouter.use(requireAuth);
+syncRouter.get("/conflicts", requireRole("DINKES"), getSyncConflicts);
+syncRouter.get("/pull", getSyncPull);
+syncRouter.post("/push", idempotency, postSyncPush);

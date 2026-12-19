@@ -1,17 +1,15 @@
 import { z } from "zod";
-import { CONFLICT_TYPES, REFERRAL_STATUSES } from "../enums.js";
+import { CONFLICT_TYPES, REFERRAL_STATUSES, URGENCIES, WEATHER_CODES } from "../enums.js";
 import { MAX_SYNC_PUSH_ITEMS } from "../constants.js";
 import {
   cursorPageQuerySchema,
   successListSchema,
 } from "./common.schema.js";
-import { referralSummarySchema } from "./referral.schema.js";
 
 /**
- * Kontrak sinkronisasi Gate 0 (schema saja — service sync Iterasi 1
- * menyusul). Antrean `sync_queue` hidup HANYA di IndexedDB klien
- * (AGENTS.md §1); server hanya menerima batch push dan mencatat konflik
- * ke `sync_conflicts`. Batas murid HTTP 50 KB tetap berlaku di server.
+ * Kontrak sinkronisasi F7. Antrean `sync_queue` hidup HANYA di IndexedDB
+ * klien (AGENTS.md §1); server menerima batch push, mencatat konflik ke
+ * `sync_conflicts`, dan melayani pull inkremental per kursor.
  */
 
 export const SYNC_ENTITY_TYPES = [
@@ -75,8 +73,43 @@ export const syncPullQuerySchema = cursorPageQuerySchema.extend({
 });
 export type SyncPullQuery = z.infer<typeof syncPullQuerySchema>;
 
-/** Respons pull: envelope daftar rujukan terbarui (paginasi kursor). */
-export const syncPullResponseSchema = successListSchema(
-  referralSummarySchema,
-);
+/**
+ * Item pull inkremental. Field klinis/PII hanya dikirim ke peran klinis
+ * berhak; untuk TRANSPORT SEMUA field di bawah `updated_at` dihilangkan
+ * (hanya operasional + referral_code).
+ */
+export const syncPullItemSchema = z.object({
+  id: z.string().uuid(),
+  referral_code: z.string(),
+  status: z.enum(REFERRAL_STATUSES),
+  urgency: z.enum(URGENCIES),
+  is_emergency_override: z.boolean(),
+  weather_code: z.enum(WEATHER_CODES),
+  from_facility_code: z.string(),
+  to_facility_code: z.string(),
+  clinical_completeness_pct: z.number().int().min(0).max(100),
+  decision_at_device: z.string().datetime({ offset: true }),
+  received_at_server: z.string().datetime({ offset: true }).nullable(),
+  updated_at: z.string().datetime({ offset: true }),
+  // --- hanya untuk PUSKESMAS/RS/DINKES ---
+  patient_id: z.string().uuid().optional(),
+  chief_complaint: z.string().nullable().optional(),
+  working_diagnosis: z.string().nullable().optional(),
+  icd10_code: z.string().nullable().optional(),
+});
+export type SyncPullItem = z.infer<typeof syncPullItemSchema>;
+
+/** Respons pull: envelope daftar perubahan (paginasi kursor). */
+export const syncPullResponseSchema = successListSchema(syncPullItemSchema);
 export type SyncPullResponse = z.infer<typeof syncPullResponseSchema>;
+
+/** Ringkasan konflik untuk GET /sync/conflicts (tanpa payload mentah). */
+export const syncConflictSummarySchema = z.object({
+  id: z.string().uuid(),
+  entity_type: z.string(),
+  entity_id: z.string().nullable(),
+  conflict_type: z.enum(CONFLICT_TYPES),
+  resolution_status: z.string(),
+  received_at_server: z.string().datetime({ offset: true }),
+});
+export type SyncConflictSummary = z.infer<typeof syncConflictSummarySchema>;

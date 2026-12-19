@@ -257,6 +257,7 @@ components:
         role: { $ref: "#/components/schemas/Role" }
         facility_id: { type: string, format: uuid, nullable: true }
         facility_type: { type: string, enum: [PUSKESMAS, RS, DINKES], nullable: true }
+        facility_code: { type: string, nullable: true, example: RSU-MLK-01 }
         mfa_enabled: { type: boolean }
     TokenData:
       type: object
@@ -752,9 +753,59 @@ components:
       required: [data]
       properties:
         data: { $ref: "#/components/schemas/SyncPushData" }
+    SyncPullItem:
+      type: object
+      required: [id, referral_code, status, urgency, is_emergency_override, weather_code, from_facility_code, to_facility_code, clinical_completeness_pct, decision_at_device, received_at_server, updated_at]
+      description: |
+        Item pull inkremental. Untuk TRANSPORT, field patient_id/chief_complaint/
+        working_diagnosis/icd10_code DIHILANGKAN total (bukan null) dan hanya
+        rujukan CONFIRMED yang dikirim.
+      properties:
+        id: { type: string, format: uuid }
+        referral_code: { type: string }
+        status: { $ref: "#/components/schemas/ReferralStatus" }
+        urgency: { $ref: "#/components/schemas/Urgency" }
+        is_emergency_override: { type: boolean }
+        weather_code: { $ref: "#/components/schemas/WeatherCode" }
+        from_facility_code: { type: string }
+        to_facility_code: { type: string }
+        clinical_completeness_pct: { type: integer, minimum: 0, maximum: 100 }
+        decision_at_device: { type: string, format: date-time }
+        received_at_server: { type: string, format: date-time, nullable: true }
+        updated_at: { type: string, format: date-time }
+        patient_id: { type: string, format: uuid }
+        chief_complaint: { type: string, nullable: true }
+        working_diagnosis: { type: string, nullable: true }
+        icd10_code: { type: string, nullable: true }
+    SyncPullPage:
+      type: object
+      required: [data, pagination]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/SyncPullItem" }
+        pagination: { $ref: "#/components/schemas/Pagination" }
+    SyncConflictSummary:
+      type: object
+      required: [id, entity_type, entity_id, conflict_type, resolution_status, received_at_server]
+      properties:
+        id: { type: string, format: uuid }
+        entity_type: { type: string }
+        entity_id: { type: string, nullable: true }
+        conflict_type: { $ref: "#/components/schemas/ConflictType" }
+        resolution_status: { type: string }
+        received_at_server: { type: string, format: date-time }
+    SyncConflictPage:
+      type: object
+      required: [data, pagination]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/SyncConflictSummary" }
+        pagination: { $ref: "#/components/schemas/Pagination" }
     TransportAssignment:
       type: object
-      required: [id, referral_id, status, from_facility_code, to_facility_code, weather_code, scheduled_at]
+      required: [id, referral_id, referral_code, status, from_facility_code, to_facility_code, weather_code, scheduled_at]
       description: |
         Guardrail US-TRP-01: penugasan untuk peran TRANSPORT hanya berisi
         data operasional penjemputan. Field klinis (keluhan, diagnosis,
@@ -762,6 +813,7 @@ components:
       properties:
         id: { type: string, format: uuid }
         referral_id: { type: string, format: uuid }
+        referral_code: { type: string }
         status: { $ref: "#/components/schemas/ReferralStatus" }
         from_facility_code: { type: string }
         to_facility_code: { type: string }
@@ -1365,6 +1417,14 @@ paths:
     post:
       tags: [Sinkronisasi]
       summary: Terima batch antrean offline klien (sync_queue hanya di IndexedDB)
+      description: |
+        Item diproses berurutan sesuai ketergantungan (patient create ->
+        referral create -> supplement -> status update), masing-masing dalam
+        transaksi + row lock dan idempoten per `idempotency_key` item.
+        `decision_at_device` klien dipertahankan; `received_at_server` diisi
+        server (BR-05). Konflik state dicatat di `sync_conflicts` dengan
+        payload tersanitasi (tanpa NIK/kontak/token), bukan ditimpa diam-diam.
+        Ringkasan dicatat sebagai audit `SYNC_PUSH`.
       operationId: pushSync
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -1383,10 +1443,21 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/DeviceRevoked" }
         "409": { $ref: "#/components/responses/IdempotencyConflict" }
+        "413":
+          description: Payload batch melebihi 50 KB (VALIDATION_ERROR).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/sync/pull:
     get:
       tags: [Sinkronisasi]
-      summary: Tarik rujukan terbarui untuk perangkat (paginasi kursor)
+      summary: Tarik perubahan rujukan inkremental (paginasi kursor)
+      description: |
+        Kursor komposit `(updated_at, id)` atas `referrals`. Cakupan mengikuti
+        peran: PUSKESMAS faskes perujuk, RS faskes tujuan, DINKES semua,
+        TRANSPORT HANYA rujukan CONFIRMED dan tanpa PII/data klinis (field
+        klinis dihilangkan dari respons, `referral_code` tetap ada).
+        Respons dibatasi <= 50 KB. Dicatat sebagai audit `SYNC_PULL`.
       operationId: pullSync
       parameters:
         - $ref: "#/components/parameters/Cursor"
@@ -1397,12 +1468,12 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         "200":
-          description: Halaman rujukan terbarui
+          description: Halaman perubahan rujukan (<= 50 KB)
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/ReferralPage" }
+              schema: { $ref: "#/components/schemas/SyncPullPage" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/DeviceRevoked" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/v1/transport/assignments:
     get:
       tags: [Transport]
@@ -1456,13 +1527,22 @@ paths:
   /api/v1/sync/conflicts:
     get:
       tags: [Sinkronisasi]
-      summary: Daftar konflik sinkronisasi (stub scaffolding, paginasi kursor)
+      summary: Daftar konflik sinkronisasi tersanitasi (khusus DINKES)
+      description: |
+        Ringkasan konflik (tanpa client_payload/server_payload mentah).
+        Non-DINKES ditolak 403.
       operationId: listSyncConflicts
       parameters:
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
       responses:
-        "200": { $ref: "#/components/responses/StubList" }
+        "200":
+          description: Halaman konflik
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SyncConflictPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/v1/follow-ups:
     get:
       tags: [Tindak Lanjut (Iterasi 3)]

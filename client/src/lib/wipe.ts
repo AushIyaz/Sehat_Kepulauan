@@ -27,6 +27,11 @@ export interface WipeResult {
   localDataDeleted: boolean;
 }
 
+export interface CacheStorageLike {
+  keys(): Promise<string[]>;
+  delete(name: string): Promise<boolean>;
+}
+
 export interface ExecuteLocalWipeOptions {
   deviceId?: string | null;
   accessToken?: string | null;
@@ -38,9 +43,23 @@ export interface ExecuteLocalWipeOptions {
   ) => Promise<unknown>;
   clearSession?: () => void;
   clearSessionStorage?: boolean;
+  /** Cache Storage API; default `globalThis.caches` bila tersedia. */
+  cacheStorage?: CacheStorageLike | null;
+  /** Hapus cache runtime master/API (app-shell precache dipertahankan). */
+  clearSensitiveCaches?: boolean;
+}
+
+/** Hanya cache runtime sensitif; precache app-shell tetap agar layar wipe tampil offline. */
+function isSensitiveCache(name: string): boolean {
+  return /(master|api|runtime|sehatkepulauan-master)/i.test(name) && !/precache/i.test(name);
 }
 
 let wipeInFlight: Promise<WipeResult> | null = null;
+
+/** Dipakai sync-engine/UI untuk menghentikan polling & mengabaikan in-flight. */
+export function isWipeInProgress(): boolean {
+  return wipeInFlight !== null;
+}
 
 function memoryStorage(): KeyValueStorage {
   const memory = new Map<string, string>();
@@ -104,6 +123,25 @@ export function executeLocalWipe(
         // Storage bisa diblokir (mode privat); tidak menghalangi wipe.
       }
     }
+
+    if (options.clearSensitiveCaches !== false) {
+      const cacheStorage =
+        options.cacheStorage !== undefined
+          ? options.cacheStorage
+          : (globalThis.caches ?? null);
+      if (cacheStorage) {
+        try {
+          const names = await cacheStorage.keys();
+          await Promise.all(
+            names
+              .filter(isSensitiveCache)
+              .map((name) => cacheStorage.delete(name)),
+          );
+        } catch {
+          // Cache Storage bisa tidak tersedia (http non-secure); lanjut.
+        }
+      }
+    }
     options.clearSession?.();
 
     return { deviceId, acknowledged, localDataDeleted };
@@ -113,4 +151,15 @@ export function executeLocalWipe(
     wipeInFlight = null;
   });
   return wipeInFlight;
+}
+
+/**
+ * Nama resmi F7 untuk wipe lokal: data Dexie + kunci/verifier + cache
+ * sensitif + storage auth dihapus, ack F8 dikirim bila diminta.
+ * `executeLocalWipe` dipertahankan sebagai alias kompatibilitas 1B.
+ */
+export function remoteWipeLocalData(
+  options: ExecuteLocalWipeOptions = {},
+): Promise<WipeResult> {
+  return executeLocalWipe(options);
 }

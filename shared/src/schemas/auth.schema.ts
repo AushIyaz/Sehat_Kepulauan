@@ -36,6 +36,8 @@ export const authUserSchema = z.object({
   role: z.enum(ROLES),
   facility_id: z.string().uuid().nullable(),
   facility_type: z.enum(FACILITY_TYPES).nullable(),
+  /** Kode faskes stabil (cth. PKM-MLK-01) untuk label UI, bukan username. */
+  facility_code: z.string().nullable(),
   mfa_enabled: z.boolean(),
 });
 export type AuthUser = z.infer<typeof authUserSchema>;

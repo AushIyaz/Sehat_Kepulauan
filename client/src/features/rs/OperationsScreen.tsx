@@ -14,7 +14,11 @@ import {
   StatusBadge,
   UrgencyBadge,
 } from "../../components/ui";
-import { REJECTION_LABEL, STATUS_LABEL } from "../../lib/referralLabels";
+import {
+  facilityLabel,
+  REJECTION_LABEL,
+  STATUS_LABEL,
+} from "../../lib/referralLabels";
 
 /**
  * OperationsScreen RS: log penolakan dan riwayat status MILIK FASKESNYA
@@ -51,7 +55,7 @@ export function OperationsScreen({ user }: { user: AuthUser }) {
   return (
     <Card
       title="Operasional RS"
-      description={`Log penolakan & riwayat status faskes ${user.username} (bukan audit global DINKES).`}
+      description={`Log penolakan & riwayat status faskes ${facilityLabel(user)} (bukan audit global DINKES).`}
       action={
         <button
           type="button"

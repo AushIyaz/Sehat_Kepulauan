@@ -96,11 +96,11 @@ export function HomeScreen({
       </Card>
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <Card title="Antrean sinkronisasi" description="Slot Iterasi 2">
+        <Card title="Antrean sinkronisasi" description="Inti aktif">
           <p className="mt-3 flex items-start gap-2 text-sm text-slate-500">
             <CloudOff aria-hidden size={18} className="mt-0.5 shrink-0" />
-            Antrean store-and-forward &ge; 72 jam tampil di sini setelah modul
-            sinkronisasi aktif.
+            Sinkronisasi inti aktif; riwayat antrean &ge; 72 jam dan resolusi
+            konflik menyusul di Iterasi 2.
           </p>
         </Card>
         <Card title="Tindak lanjut 14 hari" description="Slot Iterasi 2">

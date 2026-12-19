@@ -100,9 +100,9 @@ describe("master cache ETag (F1 pendukung)", () => {
       .get("/api/v1/master/facilities?limit=50")
       .set("Authorization", `Bearer ${token}`);
     expect(res.status).toBe(200);
-    expect(Buffer.byteLength(JSON.stringify(res.body), "utf8")).toBeLessThanOrEqual(
-      50 * 1024,
-    );
+    const masterBytes = Buffer.byteLength(JSON.stringify(res.body), "utf8");
+    console.log(`  Master facilities payload: ${masterBytes} bytes`);
+    expect(masterBytes).toBeLessThanOrEqual(50 * 1024);
     const anon = await request(h.app).get("/api/v1/master/facilities");
     expect(anon.status).toBe(401);
   }, 60_000);

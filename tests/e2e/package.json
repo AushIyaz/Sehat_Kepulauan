@@ -4,9 +4,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "playwright test"
+    "test": "playwright test",
+    "e2e:prepare": "tsx scripts/prepare.ts",
+    "e2e:cleanup": "tsx scripts/cleanup.ts"
   },
   "devDependencies": {
-    "@playwright/test": "^1.52.0"
+    "@playwright/test": "^1.52.0",
+    "tsx": "^4.19.0"
   }
 }

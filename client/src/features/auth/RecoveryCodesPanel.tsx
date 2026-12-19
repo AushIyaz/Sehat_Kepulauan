@@ -30,7 +30,10 @@ export function RecoveryCodesPanel() {
           dapat dilihat lagi dari aplikasi.
         </p>
 
-        <ul className="mt-4 grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-4 font-mono text-sm">
+        <ul
+          data-testid="recovery-codes"
+          className="mt-4 grid grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-4 font-mono text-sm"
+        >
           {recoveryCodes.map((code) => (
             <li key={code}>{code}</li>
           ))}

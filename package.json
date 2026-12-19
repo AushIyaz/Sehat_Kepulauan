@@ -19,5 +19,8 @@
     "test": "npm run test --workspaces --if-present",
     "dev:client": "npm run dev --workspace=@sehatkepulauan/client",
     "dev:server": "npm run dev --workspace=@sehatkepulauan/server"
+  },
+  "devDependencies": {
+    "@vitest/coverage-v8": "^3.2.7"
   }
 }

@@ -67,6 +67,40 @@ describe("executeLocalWipe", () => {
     expect(result.localDataDeleted).toBe(true);
   });
 
+  it("menghapus cache master/API tetapi mempertahankan precache app-shell", async () => {
+    const cacheStorage = {
+      keys: vi.fn(async () => [
+        "workbox-precache-v2-app",
+        "sehatkepulauan-master-v1",
+        "api-runtime",
+      ]),
+      delete: vi.fn(async () => true),
+    };
+    await executeLocalWipe({
+      storage: authStorage(),
+      database: { delete: vi.fn(async () => undefined) },
+      cacheStorage,
+      clearSessionStorage: false,
+    });
+    expect(cacheStorage.delete).toHaveBeenCalledWith("sehatkepulauan-master-v1");
+    expect(cacheStorage.delete).toHaveBeenCalledWith("api-runtime");
+    expect(cacheStorage.delete).not.toHaveBeenCalledWith("workbox-precache-v2-app");
+  });
+
+  it("melaporkan localDataDeleted=false bila penghapusan database gagal", async () => {
+    const result = await executeLocalWipe({
+      storage: authStorage(),
+      database: {
+        delete: vi.fn(async () => {
+          throw new Error("gagal hapus");
+        }),
+      },
+      cacheStorage: null,
+      clearSessionStorage: false,
+    });
+    expect(result.localDataDeleted).toBe(false);
+  });
+
   it("panggilan bersamaan berbagi satu eksekusi (tidak dobel ack/delete)", async () => {
     let release: (() => void) | undefined;
     const gate = new Promise<void>((resolve) => {

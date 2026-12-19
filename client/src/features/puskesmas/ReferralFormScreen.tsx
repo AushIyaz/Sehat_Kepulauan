@@ -14,6 +14,7 @@ import {
   type AuthUser,
   type Facility,
   type Icd10Code,
+  type MatchCheckRequest,
   type MatchCheckResponse,
   type PatientDetail,
   type PatientSummary,
@@ -26,6 +27,13 @@ import {
   type AuthClient,
 } from "../../lib/api";
 import { fetchMaster } from "../../lib/masterCache";
+import { localMatchPatients } from "../../lib/localMatch";
+import { refreshQueueCounts } from "../../lib/network.store";
+import {
+  cachePatient,
+  cacheReferral,
+  enqueueMutation,
+} from "../../lib/sync-engine";
 import { pesanGalat } from "../../lib/pesan";
 import type { AppRouteId } from "../../routes/routes";
 import { Card, ErrorAlert, Field } from "../../components/ui";
@@ -117,6 +125,9 @@ export function ReferralFormScreen({
   const [checking, setChecking] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [created, setCreated] = useState<ReferralDetail | null>(null);
+  const [offlineSaved, setOfflineSaved] = useState<{ referralId: string } | null>(
+    null,
+  );
 
   const patientIdRef = useRef(secureRandomId());
   const referralIdRef = useRef(secureRandomId());
@@ -174,12 +185,26 @@ export function ReferralFormScreen({
     setChecking(true);
     setError(null);
     try {
-      const res = await api.request<MatchCheckResponse>("/patients/match-check", {
-        method: "POST",
-        body: identityPayload(),
-      });
-      setCandidates(res.candidates);
+      const payload = identityPayload() as MatchCheckRequest;
+      const candidates = navigator.onLine
+        ? (
+            await api.request<MatchCheckResponse>("/patients/match-check", {
+              method: "POST",
+              body: payload,
+            })
+          ).candidates
+        : await localMatchPatients(payload);
+      setCandidates(candidates);
     } catch (err) {
+      // Jaringan putus di tengah jalan: fallback ke cache pasien terenkripsi.
+      if (err instanceof TypeError) {
+        try {
+          setCandidates(await localMatchPatients(identityPayload() as MatchCheckRequest));
+          return;
+        } catch {
+          // lanjut ke pesan galat di bawah
+        }
+      }
       setError(pesanGalat(err));
     } finally {
       setChecking(false);
@@ -203,6 +228,122 @@ export function ReferralFormScreen({
     const next = !emergency;
     setEmergency(next);
     if (next) setValues((prev) => ({ ...prev, urgency: "RUTIN" }));
+  }
+
+  function cachedPatientPayload(patientId: string, age: number | undefined) {
+    const now = new Date().toISOString();
+    return {
+      id: patientId,
+      synthetic_code: `SYN-LOKAL-${patientId.slice(0, 8).toUpperCase()}`,
+      full_name: values.full_name.trim(),
+      ...(text(values.nik) ? { nik: values.nik.trim() } : {}),
+      ...(text(values.contact) ? { contact: values.contact.trim() } : {}),
+      ...(values.birth_date ? { birth_date: values.birth_date } : {}),
+      ...(age !== undefined && !Number.isNaN(age) ? { age_years: age } : {}),
+      ...(values.sex ? { sex: values.sex } : {}),
+      ...(values.village_code ? { village_code: values.village_code } : {}),
+      is_temp_id: tempId,
+      origin_facility_code: fromFacility?.code ?? null,
+      created_at: now,
+      updated_at: now,
+    };
+  }
+
+  /**
+   * Fallback offline/koneksi putus: simpan pasien + rujukan TERENKRIPSI ke
+   * IndexedDB dan masukkan ke `sync_queue` dengan UUID klien yang sama.
+   */
+  async function saveOfflineFromState(): Promise<void> {
+    try {
+      const age = values.age_years.trim() ? Number(values.age_years) : undefined;
+      const patientId = selectedPatient?.id ?? patientIdRef.current;
+
+      if (!selectedPatient) {
+        const patientPayload = {
+          patient_id: patientId,
+          full_name: values.full_name.trim(),
+          ...(text(values.nik) ? { nik: values.nik.trim() } : {}),
+          ...(text(values.contact) ? { contact: values.contact.trim() } : {}),
+          ...(values.birth_date ? { birth_date: values.birth_date } : {}),
+          ...(age !== undefined && !Number.isNaN(age) ? { age_years: age } : {}),
+          ...(values.sex ? { sex: values.sex } : {}),
+          ...(values.village_code ? { village_code: values.village_code } : {}),
+          temp_id_flag: tempId,
+          decision_at_device: new Date().toISOString(),
+        };
+        const parsed = createPatientSchema.safeParse(patientPayload);
+        if (!parsed.success) {
+          setErrors(issueMap(parsed.error));
+          return;
+        }
+        patientKeyRef.current ??= secureRandomId();
+        await cachePatient(
+          patientId,
+          cachedPatientPayload(patientId, age) as unknown as Record<string, unknown>,
+        );
+        await enqueueMutation({
+          entityType: "PATIENT",
+          entityId: patientId,
+          operation: "CREATE",
+          payload: parsed.data as Record<string, unknown>,
+          decisionAtDevice: parsed.data.decision_at_device,
+          idempotencyKey: patientKeyRef.current,
+        });
+      }
+
+      const referralPayload = {
+        referral_id: referralIdRef.current,
+        patient_id: patientId,
+        from_facility_code: fromFacility?.code,
+        to_facility_code: values.to_facility_code,
+        urgency: emergency ? "GAWAT_DARURAT" : values.urgency,
+        is_emergency_override: emergency,
+        ...(age !== undefined && !Number.isNaN(age) ? { age_years: age } : {}),
+        ...(values.sex ? { sex: values.sex } : {}),
+        ...(text(values.chief_complaint)
+          ? { chief_complaint: values.chief_complaint.trim() }
+          : {}),
+        ...(text(values.working_diagnosis)
+          ? { working_diagnosis: values.working_diagnosis.trim() }
+          : {}),
+        ...(text(values.icd10_code) ? { icd10_code: values.icd10_code } : {}),
+        ...(text(values.vital_signs) ? { vital_signs: values.vital_signs.trim() } : {}),
+        ...(text(values.treatments_given)
+          ? { treatments_given: values.treatments_given.trim() }
+          : {}),
+        ...(text(values.referral_reason)
+          ? { referral_reason: values.referral_reason.trim() }
+          : {}),
+        decision_at_device: new Date().toISOString(),
+      };
+      const parsedReferral = createReferralSchema.safeParse(referralPayload);
+      if (!parsedReferral.success) {
+        setErrors(issueMap(parsedReferral.error));
+        return;
+      }
+      referralKeyRef.current ??= secureRandomId();
+      await cacheReferral(
+        referralIdRef.current,
+        {
+          referralCode: `LOKAL-${referralIdRef.current.slice(0, 8).toUpperCase()}`,
+          status: "PENDING_SYNC",
+          urgency: parsedReferral.data.urgency,
+        },
+        parsedReferral.data as unknown as Record<string, unknown>,
+      );
+      await enqueueMutation({
+        entityType: "REFERRAL",
+        entityId: referralIdRef.current,
+        operation: "CREATE",
+        payload: parsedReferral.data as unknown as Record<string, unknown>,
+        decisionAtDevice: parsedReferral.data.decision_at_device,
+        idempotencyKey: referralKeyRef.current,
+      });
+      await refreshQueueCounts();
+      setOfflineSaved({ referralId: referralIdRef.current });
+    } catch (err) {
+      setError(`Gagal menyimpan lokal: ${pesanGalat(err)}`);
+    }
   }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -303,7 +444,12 @@ export function ReferralFormScreen({
       patientKeyRef.current = null;
       referralKeyRef.current = null;
     } catch (err) {
-      setError(pesanGalat(err));
+      // Offline atau koneksi putus: simpan ke antrean lokal, jangan buang input.
+      if (err instanceof TypeError) {
+        await saveOfflineFromState();
+      } else {
+        setError(pesanGalat(err));
+      }
     } finally {
       setSubmitting(false);
     }
@@ -311,6 +457,7 @@ export function ReferralFormScreen({
 
   function resetForm() {
     setCreated(null);
+    setOfflineSaved(null);
     setValues(INITIAL_VALUES);
     setErrors({});
     setSelectedPatient(null);
@@ -321,6 +468,49 @@ export function ReferralFormScreen({
     referralIdRef.current = secureRandomId();
     patientKeyRef.current = null;
     referralKeyRef.current = null;
+  }
+
+  const canCheckDuplicates =
+    values.full_name.trim().length >= 2 &&
+    Boolean(values.nik || values.birth_date || values.age_years);
+
+  if (offlineSaved) {
+    return (
+      <Card
+        title="Tersimpan Lokal"
+        description="Data terenkripsi di perangkat dan menunggu jaringan."
+      >
+        <div className="mt-4 flex items-start gap-3 rounded-xl bg-amber-50 p-4 text-amber-900">
+          <CheckCircle2 aria-hidden size={22} className="mt-0.5 shrink-0" />
+          <div>
+            <p className="font-semibold">
+              Tersimpan Lokal — Menunggu Jaringan
+            </p>
+            <p className="text-sm">
+              Rujukan lokal {offlineSaved.referralId.slice(0, 8).toUpperCase()} masuk
+              antrean sinkronisasi. Data akan dikirim otomatis saat online dan tidak
+              hilang bila halaman dimuat ulang.
+            </p>
+          </div>
+        </div>
+        <div className="mt-4 grid gap-2 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={resetForm}
+            className="min-h-11 rounded-xl bg-teal-700 px-4 py-3 font-semibold text-white hover:bg-teal-800"
+          >
+            Buat Rujukan Lain
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate("puskesmas-home")}
+            className="min-h-11 rounded-xl border border-slate-300 px-4 py-3 font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Kembali ke Beranda
+          </button>
+        </div>
+      </Card>
+    );
   }
 
   if (created) {
@@ -371,6 +561,7 @@ export function ReferralFormScreen({
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <Field label="Nama lengkap" error={errors.full_name}>
             <input
+              data-testid="patient-name"
               className={`${INPUT_CLASS} ${errors.full_name ? "border-rose-500" : ""}`}
               value={values.full_name}
               onChange={(e) => setValue("full_name", e.target.value)}
@@ -430,6 +621,7 @@ export function ReferralFormScreen({
           </Field>
           <Field label="Desa" error={errors.village_code}>
             <select
+              data-testid="village-select"
               className={INPUT_CLASS}
               value={values.village_code}
               onChange={(e) => setValue("village_code", e.target.value)}
@@ -460,12 +652,22 @@ export function ReferralFormScreen({
           <button
             type="button"
             onClick={() => void checkDuplicates()}
-            disabled={checking}
-            className="min-h-11 rounded-lg border border-amber-300 px-3 py-2 text-sm text-amber-800 hover:bg-amber-50 disabled:opacity-60"
+            disabled={checking || !canCheckDuplicates}
+            title={
+              canCheckDuplicates
+                ? "Periksa kandidat pasien mirip"
+                : "Isi nama lengkap + NIK atau tanggal lahir/usia terlebih dahulu."
+            }
+            className="min-h-11 rounded-lg border border-amber-300 px-3 py-2 text-sm text-amber-800 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Search aria-hidden size={16} className="mr-1 inline" />
             {checking ? "Memeriksa…" : "Periksa Duplikat"}
           </button>
+          {!canCheckDuplicates ? (
+            <p className="text-xs text-slate-500">
+              Isi nama lengkap + NIK atau tanggal lahir/usia untuk memeriksa duplikat.
+            </p>
+          ) : null}
           {selectedPatient ? (
             <span className="inline-flex items-center gap-2 rounded-full bg-teal-50 px-3 py-1 text-sm text-teal-800">
               <UserCheck aria-hidden size={14} />
@@ -551,6 +753,7 @@ export function ReferralFormScreen({
       >
         <button
           type="button"
+          data-testid="emergency-toggle"
           aria-pressed={emergency}
           onClick={toggleEmergency}
           className={`mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border-2 px-4 py-3 text-sm font-bold ${
@@ -572,6 +775,7 @@ export function ReferralFormScreen({
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <Field label="RS tujuan" error={errors.to_facility_code}>
             <select
+              data-testid="rs-select"
               className={INPUT_CLASS}
               value={values.to_facility_code}
               onChange={(e) => setValue("to_facility_code", e.target.value)}
@@ -614,6 +818,7 @@ export function ReferralFormScreen({
           </Field>
           <Field label="Kode ICD-10" error={errors.icd10_code}>
             <select
+              data-testid="icd10-select"
               className={INPUT_CLASS}
               value={values.icd10_code}
               onChange={(e) => setValue("icd10_code", e.target.value)}
@@ -658,6 +863,7 @@ export function ReferralFormScreen({
       <ErrorAlert message={error} />
       <button
         type="submit"
+        data-testid="referral-submit"
         disabled={submitting}
         className="min-h-12 w-full rounded-xl bg-teal-700 px-4 py-3 font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
       >

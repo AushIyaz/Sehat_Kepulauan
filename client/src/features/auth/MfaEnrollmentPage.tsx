@@ -62,7 +62,10 @@ export function MfaEnrollmentPage() {
               <p className="text-xs font-semibold uppercase text-slate-500">
                 Secret Base32
               </p>
-              <code className="mt-1 block break-all rounded bg-white px-3 py-2 font-mono text-sm">
+              <code
+                data-testid="totp-secret"
+                className="mt-1 block break-all rounded bg-white px-3 py-2 font-mono text-sm"
+              >
                 {enrollment.secret}
               </code>
             </div>
@@ -70,7 +73,10 @@ export function MfaEnrollmentPage() {
               <p className="text-xs font-semibold uppercase text-slate-500">
                 URI otpauth
               </p>
-              <code className="mt-1 block break-all rounded bg-white px-3 py-2 font-mono text-xs">
+              <code
+                data-testid="otpauth-uri"
+                className="mt-1 block break-all rounded bg-white px-3 py-2 font-mono text-xs"
+              >
                 {enrollment.otpauth_url}
               </code>
             </div>

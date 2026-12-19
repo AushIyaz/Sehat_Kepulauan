@@ -1,12 +1,368 @@
+import { randomUUID } from "node:crypto";
 import request from "supertest";
-import { describe, expect, it } from "vitest";
-import { createApp } from "../../app.js";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Role } from "@sehatkepulauan/shared";
+import { createTestApp, type TestAppHarness } from "../../test/appHarness.js";
 
-describe("sync (stub)", () => {
-  it("GET konflik mengembalikan envelope daftar kosong (data + pagination kursor)", async () => {
-    const res = await request(createApp()).get("/api/v1/sync/conflicts");
+let h: TestAppHarness;
+let villageId = "";
+const facilityId: Record<"pkm" | "rs" | "dinkes", string> = {
+  pkm: "",
+  rs: "",
+  dinkes: "",
+};
+const tokens: Record<"pkm" | "rs" | "dinkes" | "transport", string> = {
+  pkm: "",
+  rs: "",
+  dinkes: "",
+  transport: "",
+};
+
+async function makeUser(username: string, role: Role, fid: string | null): Promise<string> {
+  const mfa = role === "RS";
+  const [row] = await h.db("users")
+    .insert({
+      username,
+      password_hash: "test-only-bukan-hash",
+      role,
+      name: `Uji ${username}`,
+      facility_id: fid,
+      mfa_enabled: mfa,
+      mfa_status: mfa ? "ENABLED" : "DISABLED",
+    })
+    .returning(["id"]);
+  return row.id as string;
+}
+
+beforeAll(async () => {
+  h = await createTestApp("test_sync");
+  const facilities = await h.db("facilities")
+    .insert([
+      { code: "PKM-SYNC-01", name: "Puskesmas Sync", facility_type: "PUSKESMAS" },
+      { code: "RSU-SYNC-01", name: "RS Sync", facility_type: "RS" },
+      { code: "DINKES-SYNC-01", name: "Dinkes Sync", facility_type: "DINKES" },
+    ])
+    .returning(["id", "code"]);
+  for (const f of facilities) {
+    if (f.code === "PKM-SYNC-01") facilityId.pkm = f.id;
+    if (f.code === "RSU-SYNC-01") facilityId.rs = f.id;
+    if (f.code === "DINKES-SYNC-01") facilityId.dinkes = f.id;
+  }
+  const [village] = await h.db("villages")
+    .insert({ code: "DESA-SYNC-01", name: "Desa Sync", facility_id: facilityId.pkm })
+    .returning(["id"]);
+  villageId = village.id;
+  await h.db("icd10_codes").insert([{ code: "A09.9", description: "Diare sync" }]);
+
+  const pkm = await makeUser("sync.pkm", "PUSKESMAS", facilityId.pkm);
+  const rs = await makeUser("sync.rs", "RS", facilityId.rs);
+  const dinkes = await makeUser("sync.dinkes", "DINKES", facilityId.dinkes);
+  const transport = await makeUser("sync.transport", "TRANSPORT", null);
+  const token = (id: string, role: Role) =>
+    h.signToken({
+      sub: id,
+      role,
+      purpose: "ACCESS",
+      ttlMinutes: 15,
+      mfaVerified: true,
+      did: null,
+      dv: 0,
+      tv: 0,
+    }).token;
+  tokens.pkm = token(pkm, "PUSKESMAS");
+  tokens.rs = token(rs, "RS");
+  tokens.dinkes = token(dinkes, "DINKES");
+  tokens.transport = token(transport, "TRANSPORT");
+}, 120_000);
+
+afterAll(async () => {
+  await h?.cleanup();
+});
+
+function uniqueNik(): string {
+  const digits = randomUUID().replace(/\D/g, "").padEnd(14, "7");
+  return `32${digits.slice(0, 14)}`;
+}
+
+function patientItem(patientId: string) {
+  return {
+    client_mutation_id: randomUUID(),
+    idempotency_key: randomUUID(),
+    entity_type: "PATIENT",
+    operation: "CREATE",
+    entity_id: patientId,
+    decision_at_device: "2026-01-04T08:00:00+09:00",
+    payload: {
+      full_name: "Pasien Sync Uji",
+      nik: uniqueNik(),
+      contact: "081200000001",
+      birth_date: "1990-05-12",
+      age_years: 35,
+      sex: "L",
+      village_code: "DESA-SYNC-01",
+      temp_id_flag: false,
+      decision_at_device: "2026-01-04T08:00:00+09:00",
+    },
+  };
+}
+
+function referralItem(patientId: string, referralId: string, overrides: Record<string, unknown> = {}) {
+  return {
+    client_mutation_id: randomUUID(),
+    idempotency_key: randomUUID(),
+    entity_type: "REFERRAL",
+    operation: "CREATE",
+    entity_id: referralId,
+    decision_at_device: "2026-01-04T08:10:00+09:00",
+    payload: {
+      patient_id: patientId,
+      from_facility_code: "PKM-SYNC-01",
+      to_facility_code: "RSU-SYNC-01",
+      urgency: "RUTIN",
+      age_years: 35,
+      sex: "L",
+      chief_complaint: "Demam (sintetis)",
+      working_diagnosis: "Diare (sintetis)",
+      icd10_code: "A09.9",
+      vital_signs: "Suhu 38 (sintetis)",
+      treatments_given: "Rehidrasi (sintetis)",
+      referral_reason: "Observasi (sintetis)",
+      decision_at_device: "2026-01-04T08:10:00+09:00",
+      ...overrides,
+    },
+  };
+}
+
+function push(
+  token: string,
+  items: unknown[],
+  key: string | null = randomUUID(),
+  deviceId: string = randomUUID(),
+) {
+  let req = request(h.app)
+    .post("/api/v1/sync/push")
+    .set("Authorization", `Bearer ${token}`)
+    .send({ device_id: deviceId, items });
+  if (key !== null) req = req.set("Idempotency-Key", key);
+  return req;
+}
+
+describe("sync F7", () => {
+  it("batch push memproses patient sebelum referral (urutan input dibalik), idempoten", async () => {
+    const patientId = randomUUID();
+    const referralId = randomUUID();
+    const items = [referralItem(patientId, referralId), patientItem(patientId)];
+    const batchKey = randomUUID();
+    const deviceId = randomUUID();
+
+    const res = await push(tokens.pkm, items, batchKey, deviceId);
     expect(res.status).toBe(200);
-    expect(res.body.data).toEqual([]);
-    expect(res.body.pagination.nextCursor).toBeNull();
-  });
+    expect(res.body.data.accepted_count).toBe(2);
+    expect(res.body.data.results.every((r: { accepted: boolean }) => r.accepted)).toBe(true);
+
+    const patient = await h.db("patients").where({ id: patientId }).first();
+    const referral = await h.db("referrals").where({ id: referralId }).first();
+    expect(patient).toBeTruthy();
+    expect(referral.patient_id).toBe(patientId);
+    // BR-05: cap waktu klien dipertahankan, received_at_server diisi server.
+    expect(new Date(referral.decision_at_device).toISOString()).toBe(
+      new Date("2026-01-04T08:10:00+09:00").toISOString(),
+    );
+    expect(new Date(referral.received_at_server).getTime()).toBeGreaterThan(
+      new Date(referral.decision_at_device).getTime(),
+    );
+
+    // Replay batch key sama -> respons tersimpan identik.
+    const replay = await push(tokens.pkm, items, batchKey, deviceId);
+    expect(replay.status).toBe(200);
+    expect(replay.body).toEqual(res.body);
+
+    // Batch key baru, item key sama -> tidak menduplikasi baris.
+    const retry = await push(tokens.pkm, items, randomUUID());
+    expect(retry.status).toBe(200);
+    expect(retry.body.data.accepted_count).toBe(2);
+    expect(await h.db("patients").where({ id: patientId }).count()).toEqual([
+      { count: "1" },
+    ]);
+    expect(await h.db("referrals").where({ id: referralId }).count()).toEqual([
+      { count: "1" },
+    ]);
+
+    const audit = await h.db("audit_logs").where({ action: "SYNC_PUSH" });
+    expect(audit.length).toBeGreaterThan(0);
+
+    // Tanpa Idempotency-Key -> 400.
+    expect((await push(tokens.pkm, items, null)).status).toBe(400);
+  }, 120_000);
+
+  it("konflik state dicatat tersanitasi (tanpa NIK/kontak) dan tidak menimpa data", async () => {
+    const patientId = randomUUID();
+    const referralId = randomUUID();
+    const first = await push(tokens.pkm, [
+      patientItem(patientId),
+      referralItem(patientId, referralId, {
+        urgency: "GAWAT_DARURAT",
+        is_emergency_override: true,
+        vital_signs: undefined,
+        treatments_given: undefined,
+      }),
+    ]);
+    expect(first.body.data.accepted_count).toBe(2);
+
+    const supplementPayload = {
+      vital_signs: "SpO2 90% (sintetis)",
+      nik: "3201010101900099",
+      contact: "081299999999",
+      decision_at_device: "2026-01-04T09:00:00+09:00",
+    };
+    const ok = await push(tokens.pkm, [
+      {
+        client_mutation_id: randomUUID(),
+        idempotency_key: randomUUID(),
+        entity_type: "REFERRAL",
+        operation: "SUPPLEMENT",
+        entity_id: referralId,
+        decision_at_device: "2026-01-04T09:00:00+09:00",
+        payload: supplementPayload,
+      },
+    ]);
+    expect(ok.body.data.accepted_count).toBe(1);
+
+    const conflict = await push(tokens.pkm, [
+      {
+        client_mutation_id: randomUUID(),
+        idempotency_key: randomUUID(),
+        entity_type: "REFERRAL",
+        operation: "SUPPLEMENT",
+        entity_id: referralId,
+        decision_at_device: "2026-01-04T09:30:00+09:00",
+        payload: {
+          vital_signs: "Timpa (sintetis)",
+          nik: "3201010101900099",
+          contact: "081299999999",
+          decision_at_device: "2026-01-04T09:30:00+09:00",
+        },
+      },
+    ]);
+    expect(conflict.status).toBe(200);
+    expect(conflict.body.data.conflict_count).toBe(1);
+    const result = conflict.body.data.results[0];
+    expect(result.accepted).toBe(false);
+    expect(result.conflict_type).toBe("FIELD_MISMATCH");
+
+    const stored = await h.db("sync_conflicts")
+      .where({ entity_id: referralId })
+      .first();
+    expect(stored).toBeTruthy();
+    const storedText = JSON.stringify(stored);
+    expect(storedText).not.toContain("3201010101900099");
+    expect(storedText).not.toContain("081299999999");
+    expect(storedText).not.toContain("Pasien Sync Uji");
+
+    const row = await h.db("referrals").where({ id: referralId }).first();
+    expect(row.vital_signs).toBe("SpO2 90% (sintetis)");
+  }, 120_000);
+
+  it("pull: scoped per faskes, TRANSPORT hanya CONFIRMED non-klinis + referral_code, kursor & audit", async () => {
+    const patientId = randomUUID();
+    const referralId = randomUUID();
+    await push(tokens.pkm, [patientItem(patientId), referralItem(patientId, referralId)]);
+    const confirm = await request(h.app)
+      .patch(`/api/v1/referrals/${referralId}/status`)
+      .set("Authorization", `Bearer ${tokens.rs}`)
+      .set("Idempotency-Key", randomUUID())
+      .send({
+        status: "CONFIRMED",
+        decision_at_device: "2026-01-04T10:00:00+09:00",
+      });
+    expect(confirm.status).toBe(200);
+
+    const transport = await request(h.app)
+      .get("/api/v1/sync/pull?limit=50")
+      .set("Authorization", `Bearer ${tokens.transport}`);
+    expect(transport.status).toBe(200);
+    expect(transport.body.data.length).toBeGreaterThan(0);
+    for (const item of transport.body.data as Record<string, unknown>[]) {
+      expect(item.status).toBe("CONFIRMED");
+      expect(item.referral_code).toBeTruthy();
+      expect(item).not.toHaveProperty("patient_id");
+      expect(item).not.toHaveProperty("chief_complaint");
+      expect(item).not.toHaveProperty("working_diagnosis");
+      expect(item).not.toHaveProperty("icd10_code");
+    }
+    expect(JSON.stringify(transport.body)).not.toContain("Demam (sintetis)");
+
+    const rs = await request(h.app)
+      .get("/api/v1/sync/pull?limit=50")
+      .set("Authorization", `Bearer ${tokens.rs}`);
+    const rsItem = (rs.body.data as { id: string; patient_id?: string; chief_complaint?: string }[]).find(
+      (item) => item.id === referralId,
+    );
+    expect(rsItem?.patient_id).toBe(patientId);
+    expect(rsItem?.chief_complaint).toBe("Demam (sintetis)");
+
+    const pkmPage1 = await request(h.app)
+      .get("/api/v1/sync/pull?limit=1")
+      .set("Authorization", `Bearer ${tokens.pkm}`);
+    expect(pkmPage1.status).toBe(200);
+    expect(pkmPage1.body.pagination.hasMore).toBe(true);
+    const pkmPage2 = await request(h.app)
+      .get(`/api/v1/sync/pull?limit=1&cursor=${pkmPage1.body.pagination.nextCursor}`)
+      .set("Authorization", `Bearer ${tokens.pkm}`);
+    expect(pkmPage2.status).toBe(200);
+    expect(pkmPage2.body.data[0].id).not.toBe(pkmPage1.body.data[0].id);
+
+    const pullBytes = Buffer.byteLength(JSON.stringify(rs.body), "utf8");
+    console.log(`  Sync pull payload: ${pullBytes} bytes`);
+    expect(pullBytes).toBeLessThanOrEqual(50 * 1024);
+    const audit = await h.db("audit_logs").where({ action: "SYNC_PULL" });
+    expect(audit.length).toBeGreaterThan(0);
+  }, 120_000);
+
+  it("RBAC per item: peran di luar hak mutasi ditolak tanpa menyentuh data", async () => {
+    const patientId = randomUUID();
+    const byDinkes = await push(tokens.dinkes, [patientItem(patientId)]);
+    expect(byDinkes.status).toBe(200);
+    expect(byDinkes.body.data.results[0].accepted).toBe(false);
+    expect(
+      await h.db("patients").where({ id: patientId }).first(),
+    ).toBeFalsy();
+
+    const byTransport = await push(tokens.transport, [
+      referralItem(randomUUID(), randomUUID()),
+    ]);
+    expect(byTransport.status).toBe(200);
+    expect(byTransport.body.data.results[0].accepted).toBe(false);
+  }, 60_000);
+
+  it("GET /sync/conflicts hanya DINKES dan mengembalikan ringkasan tersanitasi", async () => {
+    const dinkes = await request(h.app)
+      .get("/api/v1/sync/conflicts")
+      .set("Authorization", `Bearer ${tokens.dinkes}`);
+    expect(dinkes.status).toBe(200);
+    expect(Array.isArray(dinkes.body.data)).toBe(true);
+    if (dinkes.body.data.length > 0) {
+      const row = dinkes.body.data[0];
+      expect(row).not.toHaveProperty("client_payload");
+      expect(row).not.toHaveProperty("server_payload");
+    }
+    expect(
+      (
+        await request(h.app)
+          .get("/api/v1/sync/conflicts")
+          .set("Authorization", `Bearer ${tokens.pkm}`)
+      ).status,
+    ).toBe(403);
+    expect((await request(h.app).get("/api/v1/sync/conflicts")).status).toBe(401);
+  }, 60_000);
+
+  it("payload batch > 50 KB ditolak 413", async () => {
+    const res = await push(tokens.pkm, [
+      {
+        ...patientItem(randomUUID()),
+        payload: { full_name: "x".repeat(60 * 1024) },
+      },
+    ]);
+    expect(res.status).toBe(413);
+  }, 60_000);
 });

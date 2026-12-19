@@ -40,6 +40,21 @@ export function errorHandler(
     res.status(err.status).json(body);
     return;
   }
+  if ((err as { type?: string }).type === "entity.too.large") {
+    res.status(413).json({
+      error: {
+        code: "VALIDATION_ERROR",
+        message: "Payload melebihi batas 50 KB.",
+      },
+    });
+    return;
+  }
+  if (err instanceof SyntaxError && "body" in err) {
+    res.status(400).json({
+      error: { code: "VALIDATION_ERROR", message: "Body JSON tidak valid." },
+    });
+    return;
+  }
   if (err instanceof ZodError) {
     res.status(400).json({
       error: {

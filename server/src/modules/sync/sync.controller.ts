@@ -1,23 +1,52 @@
 import type { NextFunction, Request, Response } from "express";
-import { listSyncConflicts, receivePush } from "./sync.service.js";
+import { cursorPageQuerySchema } from "@sehatkepulauan/shared";
+import type { AuthContext } from "../../middleware/auth.js";
+import { ApiError } from "../../middleware/errorHandler.js";
+import {
+  listSyncConflicts,
+  pullChanges,
+  receivePush,
+} from "./sync.service.js";
 
-export async function getSyncConflicts(_req: Request, res: Response, next: NextFunction): Promise<void> {
+function mustAuth(req: Request): AuthContext {
+  if (!req.authUser) {
+    throw new ApiError(401, "UNAUTHORIZED", "Token akses diperlukan.");
+  }
+  return req.authUser;
+}
+
+export async function getSyncConflicts(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
-    res.json({
-      data: await listSyncConflicts(),
-      pagination: { nextCursor: null, hasMore: false, limit: 20 },
-    });
+    const query = cursorPageQuerySchema.parse(req.query);
+    res.json(await listSyncConflicts(query));
   } catch (error) {
     next(error);
   }
 }
 
-export async function postSyncPush(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function postSyncPush(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
   try {
-    await receivePush(req.body);
-    res.status(501).json({
-      error: { code: "NOT_IMPLEMENTED", message: "Endpoint push sinkronisasi adalah stub." },
-    });
+    res.json({ data: await receivePush(req.body, mustAuth(req)) });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function getSyncPull(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    res.json(await pullChanges(req.query, mustAuth(req)));
   } catch (error) {
     next(error);
   }

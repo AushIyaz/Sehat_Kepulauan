@@ -53,7 +53,29 @@ export function parseProvisionArgs(argv: string[]): ProvisionOptions {
     mfaEnabled: false,
     help: false,
   };
-  for (const arg of argv) {
+  // Dukung dua gaya: `--username=nilai` dan `--username nilai`.
+  const valueFlags = new Set([
+    "username",
+    "role",
+    "name",
+    "facility-code",
+    "password-env",
+  ]);
+  const normalized: string[] = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i] as string;
+    const name = arg.startsWith("--") ? arg.slice(2) : "";
+    if (name && !arg.includes("=") && valueFlags.has(name)) {
+      const next = argv[i + 1];
+      if (next !== undefined && !next.startsWith("--")) {
+        normalized.push(`${arg}=${next}`);
+        i += 1;
+        continue;
+      }
+    }
+    normalized.push(arg);
+  }
+  for (const arg of normalized) {
     if (arg.startsWith("--password=") || arg === "--password") {
       throw new Error(
         "Opsi --password=<nilai> dilarang (bocor ke history). Gunakan --password-env=<NAMA_ENV>.",

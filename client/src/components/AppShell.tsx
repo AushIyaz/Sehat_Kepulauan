@@ -10,6 +10,8 @@ import {
   type AppRouteId,
 } from "../routes/routes";
 import { RoleGuard, TidakBerhak } from "../routes/RoleGuard";
+import { LogoutConfirmDialog } from "../features/auth/LogoutConfirmDialog";
+import { SyncStatusBar } from "./SyncStatusBar";
 import { LoadingLine } from "./ui";
 import { AuditOperasionalScreen } from "../features/dinkes/AuditOperasionalScreen";
 import { AdminDevicesScreen } from "../features/dinkes/AdminDevicesScreen";
@@ -99,7 +101,7 @@ function ScreenForRoute({
  * Backend tetap menolak 403 bila peran tidak berhak.
  */
 export function AppShell() {
-  const { user, deviceId, lockNow, logout } = useAuth();
+  const { user, deviceId, lockNow, requestLogout } = useAuth();
   const role = user?.role ?? null;
   const [activeRoute, setActiveRoute] = useState<AppRouteId | null>(() =>
     defaultRouteFor(role),
@@ -116,6 +118,7 @@ export function AppShell() {
 
   return (
     <div className="min-h-screen bg-slate-50">
+      <SyncStatusBar />
       <header className="border-b border-teal-100 bg-white">
         <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-3 px-4 py-3">
           <div className="mr-auto">
@@ -135,7 +138,7 @@ export function AppShell() {
           </button>
           <button
             type="button"
-            onClick={() => void logout()}
+            onClick={() => void requestLogout()}
             className="flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
           >
             <LogOut aria-hidden size={16} />
@@ -182,6 +185,7 @@ export function AppShell() {
           )}
         </main>
       </div>
+      <LogoutConfirmDialog />
     </div>
   );
 }

@@ -1,9 +1,17 @@
 import {
   MINIMUM_DATASET,
+  type AuthUser,
   type ReferralStatus,
   type RejectionReasonCode,
   type Urgency,
 } from "@sehatkepulauan/shared";
+
+/** Label faskes (kode/nama), BUKAN username akun, untuk subjudul layar. */
+export function facilityLabel(
+  user: Pick<AuthUser, "facility_code" | "facility_type" | "username">,
+): string {
+  return user.facility_code ?? user.facility_type ?? user.username;
+}
 
 /** Label Bahasa Indonesia untuk kode elemen 12-elemen yang belum lengkap. */
 export function missingElementLabel(kode: string): string {

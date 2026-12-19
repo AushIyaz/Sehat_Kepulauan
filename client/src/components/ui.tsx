@@ -109,15 +109,22 @@ export function StatusBadge({ status }: { status: ReferralStatus }) {
 export function UrgencyBadge({
   urgency,
   emergency,
+  completenessPct,
 }: {
   urgency: Urgency;
   emergency?: boolean;
+  completenessPct?: number;
 }) {
   if (emergency || urgency === "GAWAT_DARURAT") {
+    const suffix = emergency
+      ? completenessPct === 100
+        ? " — DATA LENGKAP"
+        : " — DATA MENYUSUL"
+      : "";
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2 py-0.5 text-xs font-bold text-white">
         <AlertTriangle aria-hidden size={12} />
-        GAWAT DARURAT{emergency ? " — DATA MENYUSUL" : ""}
+        GAWAT DARURAT{suffix}
       </span>
     );
   }

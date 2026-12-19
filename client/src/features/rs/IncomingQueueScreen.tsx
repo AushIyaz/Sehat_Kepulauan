@@ -8,7 +8,7 @@ import {
 } from "@sehatkepulauan/shared";
 import { authClient, type AuthClient } from "../../lib/api";
 import { pesanGalat } from "../../lib/pesan";
-import { REJECTION_LABEL } from "../../lib/referralLabels";
+import { facilityLabel, REJECTION_LABEL } from "../../lib/referralLabels";
 import {
   Card,
   EmptyState,
@@ -123,7 +123,7 @@ export function IncomingQueueScreen({
   return (
     <Card
       title="Antrean Rujukan Masuk"
-      description={`RS ${user.username} · darurat selalu di atas, urut urgensi.`}
+      description={`RS ${facilityLabel(user)} · darurat selalu di atas, urut urgensi.`}
       action={
         <button
           type="button"
@@ -161,6 +161,7 @@ export function IncomingQueueScreen({
                   <UrgencyBadge
                     urgency={row.urgency}
                     emergency={row.is_emergency_override}
+                    completenessPct={row.clinical_completeness_pct}
                   />
                 </td>
                 <td className="py-2 pr-3">

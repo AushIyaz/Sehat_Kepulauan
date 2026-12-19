@@ -151,7 +151,12 @@ const REFRESH_TOKEN_KEY = "sehatkepulauan.refreshToken";
  * Kunci storage auth yang wajib dibersihkan saat logout/wipe lokal.
  * Tidak ada token terbatas/secret TOTP yang pernah disimpan di sini.
  */
-export const AUTH_STORAGE_KEYS = [DEVICE_ID_KEY, REFRESH_TOKEN_KEY] as const;
+export const AUTH_STORAGE_KEYS = [
+  DEVICE_ID_KEY,
+  REFRESH_TOKEN_KEY,
+  "sehatkepulauan.userProfile",
+  "sehatkepulauan.locked",
+] as const;
 
 function defaultStorage(): KeyValueStorage {
   try {

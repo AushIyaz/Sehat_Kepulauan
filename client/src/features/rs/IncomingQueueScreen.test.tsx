@@ -9,6 +9,7 @@ const user: AuthUser = {
   role: "RS",
   facility_id: "22222222-2222-4222-8222-222222222222",
   facility_type: "RS",
+  facility_code: "RSU-UJI-01",
   mfa_enabled: true,
 };
 
@@ -62,6 +63,21 @@ describe("IncomingQueueScreen", () => {
       screen.getByRole("button", { name: /Konfirmasi \/ Terima/ }),
     ).toBeEnabled();
     expect(screen.getByText(/Darurat: penolakan diblokir/)).toBeInTheDocument();
+  });
+
+  it("badge darurat DATA LENGKAP saat kelengkapan 100%, tolak tetap disabled", async () => {
+    const api = apiWith([
+      row({
+        is_emergency_override: true,
+        urgency: "GAWAT_DARURAT",
+        clinical_completeness_pct: 100,
+        missing_fields_count: 0,
+      }),
+    ]);
+    render(<IncomingQueueScreen user={user} api={api as never} />);
+    await screen.findByText("REF-UJI-0001");
+    expect(screen.getByText("GAWAT DARURAT — DATA LENGKAP")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Tolak Rujukan/ })).toBeDisabled();
   });
 
   it("kasus non-darurat boleh membuka modal penolakan", async () => {

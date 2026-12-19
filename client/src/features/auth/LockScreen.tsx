@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { LockKeyhole, LogOut, Unlock } from "lucide-react";
 import { useAuth } from "../../lib/authStore";
 import { pesanGalat } from "../../lib/pesan";
+import { LogoutConfirmDialog } from "./LogoutConfirmDialog";
 
 /**
  * Overlay kunci sesi setelah idle 15 menit. Access token sudah dibuang
@@ -9,7 +10,7 @@ import { pesanGalat } from "../../lib/pesan";
  * mewajibkannya). Draf klinis di Dexie tidak disentuh.
  */
 export function LockScreen() {
-  const { user, unlock, logout } = useAuth();
+  const { user, unlock, requestLogout } = useAuth();
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -79,7 +80,7 @@ export function LockScreen() {
           </button>
           <button
             type="button"
-            onClick={() => void logout()}
+            onClick={() => void requestLogout()}
             className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-600 hover:bg-slate-50"
           >
             <LogOut aria-hidden size={16} />
@@ -87,6 +88,7 @@ export function LockScreen() {
           </button>
         </form>
       </section>
+      <LogoutConfirmDialog />
     </div>
   );
 }

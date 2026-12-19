@@ -112,13 +112,15 @@ async function toAuthUser(
   target: DbTarget = db,
 ): Promise<AuthUser> {
   let facilityType: AuthUser["facility_type"] = null;
+  let facilityCode: string | null = null;
   if (user.facility_id) {
     const facility = await target("facilities")
       .where({ id: user.facility_id })
-      .select("facility_type")
+      .select("facility_type", "code")
       .first();
     facilityType =
       (facility?.facility_type as AuthUser["facility_type"]) ?? null;
+    facilityCode = (facility?.code as string | undefined) ?? null;
   }
   return {
     id: user.id,
@@ -126,6 +128,7 @@ async function toAuthUser(
     role: user.role,
     facility_id: user.facility_id,
     facility_type: facilityType,
+    facility_code: facilityCode,
     mfa_enabled: user.mfa_enabled,
   };
 }

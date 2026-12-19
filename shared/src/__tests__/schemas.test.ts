@@ -134,6 +134,7 @@ describe("skema bersama (Gate 0)", () => {
         role: "RS",
         facility_id: null,
         facility_type: null,
+        facility_code: null,
         mfa_enabled: true,
       },
     });

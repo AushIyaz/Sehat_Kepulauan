@@ -398,7 +398,7 @@ describe("F8 — RBAC 4 aktor (US-RS-01, US-TRP-01, US-DNK-05)", () => {
     expect(assignments.body.data.length).toBeGreaterThan(0);
     const first = assignments.body.data[0];
     expect(Object.keys(first).sort()).toEqual(
-      ["from_facility_code", "id", "referral_id", "scheduled_at", "status", "to_facility_code", "weather_code"].sort(),
+      ["from_facility_code", "id", "referral_code", "referral_id", "scheduled_at", "status", "to_facility_code", "weather_code"].sort(),
     );
     expect(JSON.stringify(assignments.body)).not.toContain("Keluhan klinis rahasia");
 

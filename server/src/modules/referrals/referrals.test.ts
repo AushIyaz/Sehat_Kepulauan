@@ -161,9 +161,9 @@ describe("referrals F2/F3/F4", () => {
     expect(res.body.data.received_at_server).toBeTruthy();
     expect(res.body.data.status_history.length).toBeGreaterThan(0);
     expect(res.body.data.status_history[0].to_status).toBe("SENT");
-    expect(Buffer.byteLength(JSON.stringify(res.body), "utf8")).toBeLessThanOrEqual(
-      50 * 1024,
-    );
+    const referralBytes = Buffer.byteLength(JSON.stringify(res.body), "utf8");
+    console.log(`  Referral detail payload: ${referralBytes} bytes`);
+    expect(referralBytes).toBeLessThanOrEqual(50 * 1024);
 
     const replay = await call("post", "/api/v1/referrals", tokens.pkm, payload, key);
     expect(replay.status).toBe(201);
@@ -457,6 +457,7 @@ describe("referrals F2/F3/F4", () => {
       [
         "from_facility_code",
         "id",
+        "referral_code",
         "referral_id",
         "scheduled_at",
         "status",

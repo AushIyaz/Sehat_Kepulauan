@@ -30,6 +30,7 @@ const USER = {
   role: "TRANSPORT" as const,
   facility_id: null,
   facility_type: null,
+  facility_code: null,
   mfa_enabled: false,
 };
 
@@ -154,6 +155,41 @@ describe("api client F8/1B", () => {
     expect(onWipe).toHaveBeenCalledTimes(2);
     expect(isWipeRequiredSignal("UNAUTHORIZED", { wipe_required: true })).toBe(true);
     expect(isWipeRequiredSignal("UNAUTHORIZED", {})).toBe(false);
+  });
+
+  it("requestConditional mengirim If-None-Match dan menangani 304 + ETag", async () => {
+    const fetchFn = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const inm = new Headers(init?.headers).get("If-None-Match");
+      if (inm === '"v1"') {
+        return {
+          ok: true,
+          status: 304,
+          headers: new Headers({ ETag: '"v1"' }),
+          json: async () => {
+            throw new Error("304 tanpa body");
+          },
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ ETag: '"v1"' }),
+        json: async () => ({ data: [{ id: "x" }] }),
+      } as unknown as Response;
+    });
+    const client = createAuthClient({
+      fetchFn: fetchFn as unknown as typeof fetch,
+      storage: memoryStorage(),
+    });
+    const first = await client.requestConditional<{ data: { id: string }[] }>(
+      "/master/facilities",
+    );
+    expect(first.notModified).toBe(false);
+    expect(first.etag).toBe('"v1"');
+    expect(first.body?.data[0]?.id).toBe("x");
+    const second = await client.requestConditional("/master/facilities", '"v1"');
+    expect(second.notModified).toBe(true);
+    expect(second.body).toBeNull();
   });
 
   it("requestPage mempertahankan blok pagination kursor", async () => {

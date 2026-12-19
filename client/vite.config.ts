@@ -12,6 +12,9 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
+      strategies: "injectManifest",
+      srcDir: "src",
+      filename: "sw.ts",
       registerType: "autoUpdate",
       includeAssets: ["favicon.svg"],
       manifest: {
@@ -25,14 +28,11 @@ export default defineConfig({
         display: "standalone",
         start_url: "/",
       },
-      workbox: {
-        // Offline-first: app shell di-cache Workbox; data klinis tetap di
-        // IndexedDB terenkripsi (Dexie), bukan di cache HTTP biasa.
+      injectManifest: {
+        // App shell di-precache; data klinis tetap di IndexedDB terenkripsi
+        // (Dexie), bukan di cache HTTP. Navigasi /api di-deny dari fallback
+        // app-shell di dalam src/sw.ts.
         globPatterns: ["**/*.{js,css,html,svg}"],
-        navigateFallback: "/index.html",
-        // Rute API tidak boleh jatuh ke app shell saat offline (1B):
-        // navigasi /api selalu ke jaringan/proxy, respons error API asli.
-        navigateFallbackDenylist: [/^\/api/],
       },
     }),
   ],
@@ -47,6 +47,13 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/api": "http://localhost:3000",
+    },
+  },
+  preview: {
+    port: 4173,
+    // E2E menjalankan production build; API E2E ada di port 3100.
+    proxy: {
+      "/api": process.env.E2E_API_TARGET ?? "http://localhost:3000",
     },
   },
 });

@@ -20,6 +20,7 @@ export async function listTransportAssignmentRows(options: {
     .select(
       "r.id as id",
       "r.id as referral_id",
+      "r.referral_code as referral_code",
       "r.status as status",
       "ff.code as from_facility_code",
       "tf.code as to_facility_code",

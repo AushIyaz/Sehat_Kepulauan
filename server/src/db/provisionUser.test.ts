@@ -26,6 +26,23 @@ describe("provisioning akun uji (tanpa password hardcoded)", () => {
     expect(() => parseProvisionArgs(["--role=PASIEN"])).toThrow(/Role tidak valid/);
   });
 
+  it("menerima gaya --flag nilai maupun --flag=nilai", () => {
+    const spaced = parseProvisionArgs([
+      "--username",
+      "uji.pkm",
+      "--role",
+      "PUSKESMAS",
+      "--facility-code",
+      "PKM-MLK-01",
+      "--password-env",
+      "UJI_PW",
+    ]);
+    expect(spaced.username).toBe("uji.pkm");
+    expect(spaced.role).toBe("PUSKESMAS");
+    expect(spaced.facilityCode).toBe("PKM-MLK-01");
+    expect(spaced.passwordEnv).toBe("UJI_PW");
+  });
+
   it("production ditolak; password wajib dari env dan >=12 karakter", () => {
     expect(() => assertNotProduction("production")).toThrow(/production/);
     expect(() => assertNotProduction("development")).not.toThrow();
