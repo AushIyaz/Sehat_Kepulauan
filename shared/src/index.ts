@@ -4,6 +4,8 @@ export * from "./schemas/common.schema.js";
 export * from "./schemas/auth.schema.js";
 export * from "./schemas/audit.schema.js";
 export * from "./schemas/master.schema.js";
+export * from "./schemas/dashboard.schema.js";
+export * from "./schemas/migration.schema.js";
 export * from "./schemas/patient.schema.js";
 export * from "./schemas/referral.schema.js";
 export * from "./schemas/sync.schema.js";

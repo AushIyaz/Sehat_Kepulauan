@@ -805,6 +805,93 @@ components:
           type: array
           items: { $ref: "#/components/schemas/SyncConflictSummary" }
         pagination: { $ref: "#/components/schemas/Pagination" }
+    MovDashboardEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: object
+          required: [total_referrals, by_status, avg_response_minutes, by_village, delay, generated_at]
+          properties:
+            total_referrals: { type: integer, minimum: 0 }
+            by_status:
+              type: array
+              items:
+                type: object
+                required: [status, count]
+                properties:
+                  status: { type: string }
+                  count: { type: integer, minimum: 0 }
+            avg_response_minutes: { type: number, nullable: true }
+            by_village:
+              type: array
+              items:
+                type: object
+                required: [village_code, village_name, count]
+                properties:
+                  village_code: { type: string, nullable: true }
+                  village_name: { type: string, nullable: true }
+                  count: { type: integer, minimum: 0 }
+            delay:
+              type: object
+              required: [weather_updates, operational_updates, weather_delay_minutes, operational_delay_minutes, by_weather_code]
+              properties:
+                weather_updates: { type: integer, minimum: 0 }
+                operational_updates: { type: integer, minimum: 0 }
+                weather_delay_minutes: { type: integer, minimum: 0 }
+                operational_delay_minutes: { type: integer, minimum: 0 }
+                by_weather_code:
+                  type: object
+                  additionalProperties: { type: integer, minimum: 0 }
+            generated_at: { type: string, format: date-time }
+    MigrationDryRunRequest:
+      type: object
+      required: [csv]
+      properties:
+        csv: { type: string, maxLength: 2000000 }
+        period_months: { type: integer, minimum: 1, maximum: 12, default: 12 }
+    MigrationAnomaly:
+      type: object
+      required: [row, field, message]
+      properties:
+        row: { type: integer, minimum: 1 }
+        field: { type: string }
+        message: { type: string }
+    MigrationSampleRow:
+      type: object
+      required: [row, referral_code, from_facility_code, to_facility_code, urgency, icd10_code, status]
+      properties:
+        row: { type: integer, minimum: 1 }
+        referral_code: { type: string, nullable: true }
+        from_facility_code: { type: string, nullable: true }
+        to_facility_code: { type: string, nullable: true }
+        urgency: { type: string, nullable: true }
+        icd10_code: { type: string, nullable: true }
+        status: { type: string, nullable: true }
+    MigrationDryRunData:
+      type: object
+      required: [batch_code, total_rows, valid_rows, anomalies, sample, dpia_approved]
+      properties:
+        batch_code: { type: string }
+        total_rows: { type: integer, minimum: 0 }
+        valid_rows: { type: integer, minimum: 0 }
+        anomalies:
+          type: array
+          items: { $ref: "#/components/schemas/MigrationAnomaly" }
+        sample:
+          type: array
+          items: { $ref: "#/components/schemas/MigrationSampleRow" }
+        dpia_approved: { type: boolean, enum: [false] }
+    MigrationDryRunEnvelope:
+      type: object
+      required: [data]
+      properties:
+        data: { $ref: "#/components/schemas/MigrationDryRunData" }
+    MigrationCommitRequest:
+      type: object
+      properties:
+        batch_code: { type: string, maxLength: 64 }
+        csv: { type: string, maxLength: 2000000 }
     TransportAssignment:
       type: object
       required: [id, referral_id, referral_code, status, from_facility_code, to_facility_code, weather_code, scheduled_at]
@@ -1583,11 +1670,96 @@ paths:
         "501": { $ref: "#/components/responses/Stub" }
   /api/v1/migration-batches:
     get:
-      tags: [Migrasi F10 (Iterasi 3)]
-      summary: Daftar batch migrasi F10 (stub; terblokir selama dpia_approved = false, BR-08)
+      tags: [Migrasi F10]
+      summary: Daftar batch migrasi F10 (khusus DINKES)
+      description: Commit selalu diblokir BR-08 selama DPIA_APPROVED=false.
       operationId: listMigrationBatches
-      parameters:
-        - $ref: "#/components/parameters/Cursor"
-        - $ref: "#/components/parameters/Limit"
       responses:
-        "200": { $ref: "#/components/responses/StubList" }
+        "200":
+          description: Daftar batch (tanpa PII)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, pagination]
+                properties:
+                  data: { type: array, items: { type: object } }
+                  pagination: { $ref: "#/components/schemas/Pagination" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/migrations/dry-run:
+    post:
+      tags: [Migrasi F10]
+      summary: Validasi CSV historis 12 bulan tanpa menulis data pasien (DINKES)
+      operationId: dryRunMigration
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MigrationDryRunRequest" }
+      responses:
+        "200":
+          description: Hasil validasi + sampel audit aman
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MigrationDryRunEnvelope" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/migrations/commit:
+    post:
+      tags: [Migrasi F10]
+      summary: Commit impor F10 (SELALU ditolak BR-08 selama DPIA belum disahkan)
+      operationId: commitMigration
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MigrationCommitRequest" }
+      responses:
+        "403": { $ref: "#/components/responses/PreDpiaBlocked" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v1/dashboard/mov:
+    get:
+      tags: [Admin]
+      summary: Dasbor MOV agregat (khusus DINKES, tanpa PII)
+      operationId: getMovDashboard
+      responses:
+        "200":
+          description: Agregat rujukan & keterlambatan cuaca/operasional
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MovDashboardEnvelope" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/exports/referrals.csv:
+    get:
+      tags: [Admin]
+      summary: Ekspor CSV rujukan terpseudonim (khusus DINKES)
+      description: Tanpa NIK/kontak/nama; sel CSV dinetralkan dari formula injection.
+      operationId: exportReferralsCsv
+      responses:
+        "200":
+          description: Berkas CSV
+          content:
+            text/csv:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/fhir/Bundle:
+    get:
+      tags: [Admin]
+      summary: FHIR Bundle minimal terpseudonim (khusus DINKES)
+      operationId: exportFhirBundle
+      responses:
+        "200":
+          description: Bundle collection (Patient pseudonim, ServiceRequest, Condition, Observation, Encounter)
+          content:
+            application/fhir+json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }

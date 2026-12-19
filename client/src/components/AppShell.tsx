@@ -13,9 +13,6 @@ import { RoleGuard, TidakBerhak } from "../routes/RoleGuard";
 import { LogoutConfirmDialog } from "../features/auth/LogoutConfirmDialog";
 import { SyncStatusBar } from "./SyncStatusBar";
 import { LoadingLine } from "./ui";
-import { AuditOperasionalScreen } from "../features/dinkes/AuditOperasionalScreen";
-import { AdminDevicesScreen } from "../features/dinkes/AdminDevicesScreen";
-import { DashboardWilayahScreen } from "../features/dinkes/DashboardWilayahScreen";
 import { TugasTransportScreen } from "../features/transport/TugasTransportScreen";
 import { RiwayatTransportScreen } from "../features/transport/RiwayatTransportScreen";
 import { PembaruanPosisiScreen } from "../features/transport/PembaruanPosisiScreen";
@@ -48,6 +45,21 @@ const ClinicalReviewScreen = lazy(() =>
 const OperationsScreen = lazy(() =>
   import("../features/rs/OperationsScreen").then((m) => ({
     default: m.OperationsScreen,
+  })),
+);
+const DashboardWilayahScreen = lazy(() =>
+  import("../features/dinkes/DashboardWilayahScreen").then((m) => ({
+    default: m.DashboardWilayahScreen,
+  })),
+);
+const AuditOperasionalScreen = lazy(() =>
+  import("../features/dinkes/AuditOperasionalScreen").then((m) => ({
+    default: m.AuditOperasionalScreen,
+  })),
+);
+const AdminDevicesScreen = lazy(() =>
+  import("../features/dinkes/AdminDevicesScreen").then((m) => ({
+    default: m.AdminDevicesScreen,
   })),
 );
 

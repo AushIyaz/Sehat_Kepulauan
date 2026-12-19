@@ -84,7 +84,10 @@ test("PUSKESMAS offline: simpan lokal terenkripsi, reload offline, lalu sync tan
 
   // 0 data hilang & 0 duplikasi: tepat satu rujukan baru di server,
   // dan antrean lokal tidak lagi PENDING.
-  expect(await referralCount(request, apiToken)).toBe(before + 1);
+  // Tunggu flush selesai (label bisa sempat "Tersinkronisasi" sebelum runSync).
+  await expect
+    .poll(async () => referralCount(request, apiToken), { timeout: 60_000 })
+    .toBe(before + 1);
   const statuses = await page.evaluate(async () => {
     const open = indexedDB.open("sehatkepulauan");
     const database = await new Promise<IDBDatabase>((resolve, reject) => {

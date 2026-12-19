@@ -129,6 +129,10 @@ export interface AuthClient {
     path: string,
     etag?: string,
   ): Promise<{ notModified: boolean; body: T | null; etag: string | null }>;
+  /** Unduh berkas (CSV) dengan Authorization + retry refresh. */
+  requestBlob(
+    path: string,
+  ): Promise<{ blob: Blob; contentDisposition: string | null }>;
 }
 
 export interface RequestOptions {
@@ -478,6 +482,52 @@ export function createAuthClient(options: {
     }
   }
 
+  async function requestBlob(
+    path: string,
+  ): Promise<{ blob: Blob; contentDisposition: string | null }> {
+    const run = async () => {
+      const headers: Record<string, string> = {};
+      if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+      const response = await fetchFn(`${baseUrl}${path}`, {
+        method: "GET",
+        headers,
+      });
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => null)) as
+          | { error?: { code?: string; message?: string; details?: unknown } }
+          | null;
+        const code = payload?.error?.code ?? `HTTP_${response.status}`;
+        const message =
+          payload?.error?.message ?? `Permintaan gagal: HTTP ${response.status}`;
+        const error = new ApiClientError(
+          response.status,
+          code,
+          message,
+          payload?.error?.details,
+        );
+        if (error.wipeRequired) notifyWipe();
+        throw error;
+      }
+      return {
+        blob: await response.blob(),
+        contentDisposition: response.headers?.get?.("Content-Disposition") ?? null,
+      };
+    };
+    try {
+      return await run();
+    } catch (error) {
+      if (
+        !(error instanceof ApiClientError) ||
+        error.status !== 401 ||
+        !storage.getItem(REFRESH_TOKEN_KEY)
+      ) {
+        throw error;
+      }
+      await refresh();
+      return run();
+    }
+  }
+
   const client: AuthClient = {
     getDeviceId,
     getUser: () => user,
@@ -580,6 +630,7 @@ export function createAuthClient(options: {
     request,
     requestPage,
     requestConditional,
+    requestBlob,
   };
   return client;
 }

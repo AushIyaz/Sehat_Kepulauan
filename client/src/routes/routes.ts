@@ -17,7 +17,7 @@ export const APP_ROUTES = {
   "tugas-transport": { label: "Tugas Transport", roles: ["TRANSPORT"] },
   "riwayat-transport": { label: "Riwayat Transport", roles: ["TRANSPORT"] },
   "posisi-transport": { label: "Pembaruan Posisi", roles: ["TRANSPORT"] },
-  "dashboard-wilayah": { label: "Dashboard Wilayah", roles: ["DINKES"] },
+  "dashboard-wilayah": { label: "Dasbor MOV", roles: ["DINKES"] },
   "audit-log": { label: "Audit Log", roles: ["DINKES"] },
   "admin-devices": { label: "Manajemen Perangkat", roles: ["DINKES"] },
 } as const satisfies Record<string, { label: string; roles: readonly Role[] }>;

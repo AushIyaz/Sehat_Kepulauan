@@ -7,7 +7,7 @@ export function KonsultasiMasukScreen() {
       icon={MessageSquare}
       title="Konsultasi Masuk"
       description="Kotak masuk konsultasi jarak jauh untuk dokter RS."
-      iteration="Iterasi 2 (stub)"
+      iteration="Konsultasi"
     />
   );
 }

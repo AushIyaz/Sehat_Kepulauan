@@ -8,7 +8,7 @@ export function AksesPasienScreen() {
       icon={UserRound}
       title="Akses Pasien (tanpa login)"
       description="Informasi tindak lanjut untuk pasien melalui tautan akses, tanpa membuat akun."
-      iteration="Iterasi 3 (stub)"
+      iteration="Akses pasien"
     />
   );
 }

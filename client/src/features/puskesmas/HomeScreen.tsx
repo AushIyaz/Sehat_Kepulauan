@@ -27,7 +27,7 @@ import { Card, ErrorAlert, LoadingLine } from "../../components/ui";
 
 /**
  * Beranda PUSKESMAS: ringkasan rujukan hari ini, indikator perlu
- * dilengkapi, dan placeholder antrean sinkronisasi/tindak lanjut 14 hari.
+ * dilengkapi, antrean sinkronisasi, dan tindak lanjut 14 hari.
  */
 export function HomeScreen({
   user,
