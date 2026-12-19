@@ -16,6 +16,12 @@ import type { AppRouteId } from "../../routes/routes";
 import { authClient } from "../../lib/api";
 import { pesanGalat } from "../../lib/pesan";
 import { localFollowUpSummary } from "../../lib/sync-engine";
+import {
+  isQueueAged,
+  queueAgeLabel,
+  refreshQueueCounts,
+  useNetworkSync,
+} from "../../lib/network.store";
 import { requestTrackerTab } from "../../lib/uiIntent";
 import { Card, ErrorAlert, LoadingLine } from "../../components/ui";
 
@@ -33,6 +39,11 @@ export function HomeScreen({
   const [counts, setCounts] = useState<ReferralCounts | null>(null);
   const [followUps, setFollowUps] = useState<FollowUpSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const queue = useNetworkSync();
+
+  useEffect(() => {
+    void refreshQueueCounts().catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -126,11 +137,41 @@ export function HomeScreen({
       </Card>
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <Card title="Antrean sinkronisasi" description="Inti aktif">
-          <p className="mt-3 flex items-start gap-2 text-sm text-slate-500">
-            <CloudOff aria-hidden size={18} className="mt-0.5 shrink-0" />
-            Sinkronisasi inti aktif; riwayat antrean &ge; 72 jam dan resolusi
-            konflik menyusul di Iterasi 2.
+        <Card title="Antrean sinkronisasi" description="Antrean lokal terenkripsi">
+          <div className="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
+            <div className="rounded-lg bg-sky-50 p-2">
+              <p className="text-sky-700">PENDING</p>
+              <p data-testid="queue-pending" className="text-lg font-bold text-sky-900">
+                {queue.pending}
+              </p>
+            </div>
+            <div className="rounded-lg bg-amber-50 p-2">
+              <p className="text-amber-700">FAILED</p>
+              <p data-testid="queue-failed" className="text-lg font-bold text-amber-900">
+                {queue.failed}
+              </p>
+            </div>
+            <div className="rounded-lg bg-rose-50 p-2">
+              <p className="text-rose-700">CONFLICT</p>
+              <p data-testid="queue-conflict" className="text-lg font-bold text-rose-900">
+                {queue.conflicts}
+              </p>
+            </div>
+          </div>
+          <p className="mt-2 text-xs text-slate-600">
+            Umur antrean tertua: <strong>{queueAgeLabel(queue.oldestQueuedAt)}</strong>
+            {queue.syncing > 0 ? ` · ${queue.syncing} sedang dikirim` : ""}
+          </p>
+          {isQueueAged(queue.oldestQueuedAt) ? (
+            <p role="alert" className="mt-2 rounded-lg bg-rose-100 px-3 py-2 text-xs font-semibold text-rose-800">
+              Antrean &ge; 72 jam. Jangan logout sebelum tersinkronisasi; item TIDAK
+              dibuang otomatis dan akan dikirim ulang saat online.
+            </p>
+          ) : null}
+          <p className="mt-2 flex items-start gap-2 text-xs text-slate-500">
+            <CloudOff aria-hidden size={16} className="mt-0.5 shrink-0" />
+            Sinkronisasi inti aktif; riwayat antrean &ge; 72 jam dan resolusi konflik
+            tersedia di panel DINKES.
           </p>
         </Card>
         <Card title="Tindak lanjut 14 hari" description="Rujuk balik RS">

@@ -1,11 +1,16 @@
 import type { NextFunction, Request, Response } from "express";
-import { cursorPageQuerySchema } from "@sehatkepulauan/shared";
+import { z } from "zod";
+import {
+  cursorPageQuerySchema,
+  resolveSyncConflictSchema,
+} from "@sehatkepulauan/shared";
 import type { AuthContext } from "../../middleware/auth.js";
 import { ApiError } from "../../middleware/errorHandler.js";
 import {
   listSyncConflicts,
   pullChanges,
   receivePush,
+  resolveSyncConflict,
 } from "./sync.service.js";
 
 function mustAuth(req: Request): AuthContext {
@@ -47,6 +52,20 @@ export async function getSyncPull(
 ): Promise<void> {
   try {
     res.json(await pullChanges(req.query, mustAuth(req)));
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function postResolveConflict(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const id = z.string().uuid().parse(req.params.id);
+    const input = resolveSyncConflictSchema.parse(req.body);
+    res.json({ data: await resolveSyncConflict(id, input, mustAuth(req)) });
   } catch (error) {
     next(error);
   }

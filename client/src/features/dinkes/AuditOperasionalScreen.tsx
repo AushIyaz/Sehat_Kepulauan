@@ -6,6 +6,7 @@ import {
 } from "@sehatkepulauan/shared";
 import { authClient } from "../../lib/api";
 import { pesanGalat } from "../../lib/pesan";
+import { SyncConflictsScreen } from "./SyncConflictsScreen";
 
 interface Filters {
   actorUserId: string;
@@ -23,10 +24,52 @@ function toIso(value: string): string | undefined {
 }
 
 /**
+ * DINKES: tab Audit Log (append-only) dan Konflik Sinkronisasi.
+ * Tetap 3 navigasi utama per peran; konflik adalah tab di dalam layar ini.
+ */
+export function AuditOperasionalScreen() {
+  const [tab, setTab] = useState<"audit" | "conflicts">("audit");
+  const base = "min-h-11 rounded-lg px-3 py-2 text-sm font-semibold";
+  return (
+    <div className="space-y-4">
+      <div className="flex gap-2" role="tablist" aria-label="Audit dan konflik">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "audit"}
+          onClick={() => setTab("audit")}
+          className={`${base} ${
+            tab === "audit"
+              ? "bg-teal-700 text-white"
+              : "border border-slate-300 text-slate-600 hover:bg-slate-50"
+          }`}
+        >
+          Audit Log
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "conflicts"}
+          onClick={() => setTab("conflicts")}
+          className={`${base} ${
+            tab === "conflicts"
+              ? "bg-teal-700 text-white"
+              : "border border-slate-300 text-slate-600 hover:bg-slate-50"
+          }`}
+        >
+          Konflik Sinkronisasi
+        </button>
+      </div>
+      {tab === "audit" ? <AuditLogPanel /> : <SyncConflictsScreen />}
+    </div>
+  );
+}
+
+/**
  * Audit log read-only (US-DNK-05) dengan paginasi kursor dan filter
  * aktor/aksi/rentang waktu. Tidak ada tombol ubah/hapus: audit append-only.
  */
-export function AuditOperasionalScreen() {
+function AuditLogPanel() {
   const [draft, setDraft] = useState<Filters>(EMPTY_FILTERS);
   const [applied, setApplied] = useState<Filters>(EMPTY_FILTERS);
   const [rows, setRows] = useState<AuditLogSummary[]>([]);

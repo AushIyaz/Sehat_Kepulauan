@@ -283,12 +283,15 @@ describe("sync F7", () => {
     expect(transport.status).toBe(200);
     expect(transport.body.data.length).toBeGreaterThan(0);
     for (const item of transport.body.data as Record<string, unknown>[]) {
-      expect(item.status).toBe("CONFIRMED");
+      // Tugas CONFIRMED maupun IN_TRANSIT boleh tampil; status lain tidak.
+      expect(["CONFIRMED", "IN_TRANSIT"]).toContain(item.status);
       expect(item.referral_code).toBeTruthy();
       expect(item).not.toHaveProperty("patient_id");
       expect(item).not.toHaveProperty("chief_complaint");
       expect(item).not.toHaveProperty("working_diagnosis");
       expect(item).not.toHaveProperty("icd10_code");
+      expect(item).not.toHaveProperty("clinical_summary");
+      expect(item).not.toHaveProperty("follow_ups");
     }
     expect(JSON.stringify(transport.body)).not.toContain("Demam (sintetis)");
 
@@ -495,6 +498,181 @@ describe("sync F7", () => {
     ]);
     expect(new Set(audits.map((row: { action: string }) => row.action)).size).toBe(4);
   }, 180_000);
+
+  it("TRANSPORT_UPDATE via sync/push (BR-07) dan mutasi klinis TRANSPORT/PUSKESMAS ditolak", async () => {
+    const patientId = randomUUID();
+    const referralId = randomUUID();
+    await push(tokens.pkm, [patientItem(patientId), referralItem(patientId, referralId)]);
+    const confirmed = await push(tokens.rs, [
+      {
+        client_mutation_id: randomUUID(),
+        idempotency_key: randomUUID(),
+        entity_type: "REFERRAL",
+        operation: "UPDATE_STATUS",
+        entity_id: referralId,
+        decision_at_device: "2026-01-06T09:00:00+09:00",
+        payload: { status: "CONFIRMED" },
+      },
+    ]);
+    expect(confirmed.body.data.accepted_count).toBe(1);
+
+    const clientMutationId = randomUUID();
+    const transportItem = {
+      client_mutation_id: randomUUID(),
+      idempotency_key: randomUUID(),
+      entity_type: "TRANSPORT_UPDATE",
+      operation: "CREATE",
+      entity_id: referralId,
+      decision_at_device: "2026-01-06T10:00:00+09:00",
+      payload: {
+        client_mutation_id: clientMutationId,
+        referral_id: referralId,
+        status: "MENUJU_RS",
+        weather_code: "HIGH_WAVE_BMKG",
+        eta_at: "2026-01-06T12:00:00+09:00",
+      },
+    };
+    const sent = await push(tokens.transport, [transportItem]);
+    expect(sent.body.data.accepted_count, JSON.stringify(sent.body)).toBe(1);
+    const replay = await push(tokens.transport, [transportItem]);
+    expect(replay.body.data.accepted_count).toBe(1);
+    const rows = await h.db("transport_updates").where({
+      client_mutation_id: clientMutationId,
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].delay_category).toBe("WEATHER");
+    expect(rows[0].operational_delay_minutes).toBe(0);
+    expect(rows[0].decision_at_device).toBeTruthy();
+    expect(rows[0].received_at_server).toBeTruthy();
+
+    const byPkm = await push(tokens.pkm, [
+      { ...transportItem, idempotency_key: randomUUID(), client_mutation_id: randomUUID() },
+    ]);
+    expect(byPkm.body.data.results[0].accepted).toBe(false);
+
+    const summaryByPkm = await push(tokens.pkm, [
+      {
+        client_mutation_id: randomUUID(),
+        idempotency_key: randomUUID(),
+        entity_type: "CLINICAL_SUMMARY",
+        operation: "CREATE",
+        entity_id: referralId,
+        decision_at_device: "2026-01-06T10:10:00+09:00",
+        payload: { summary: "Tidak boleh" },
+      },
+    ]);
+    expect(summaryByPkm.body.data.results[0].accepted).toBe(false);
+
+    const pull = await request(h.app)
+      .get("/api/v1/sync/pull?limit=50")
+      .set("Authorization", `Bearer ${tokens.transport}`);
+    const item = (pull.body.data as Record<string, unknown>[]).find(
+      (row) => row.id === referralId,
+    );
+    expect(item?.transport_latest).toMatchObject({
+      weather_code: "HIGH_WAVE_BMKG",
+      delay_category: "WEATHER",
+    });
+    expect(item).not.toHaveProperty("patient_id");
+    expect(item).not.toHaveProperty("chief_complaint");
+    expect(item).not.toHaveProperty("clinical_summary");
+    expect(item).not.toHaveProperty("follow_ups");
+    console.log(
+      `  Sync pull TRANSPORT payload: ${Buffer.byteLength(JSON.stringify(pull.body), "utf8")} bytes`,
+    );
+  }, 120_000);
+
+  it("resolusi konflik DINKES: strategi aman, field ter-redaksi 422, RBAC & audit", async () => {
+    const referral = await h.db("referrals")
+      .orderBy("created_at", "asc")
+      .first("id", "weather_code", "updated_at");
+    const insertConflict = async (
+      clientPayload: Record<string, unknown>,
+      serverPayload: Record<string, unknown>,
+    ): Promise<string> => {
+      const [row] = await h.db("sync_conflicts")
+        .insert({
+          entity_id: referral.id,
+          entity_type: "REFERRAL",
+          conflict_type: "FIELD_MISMATCH",
+          client_payload: JSON.stringify(clientPayload),
+          server_payload: JSON.stringify(serverPayload),
+          resolution_status: "TERBUKA",
+          decision_at_device: new Date(),
+          received_at_server: new Date(),
+          client_mutation_key: randomUUID(),
+        })
+        .returning(["id"]);
+      return row.id as string;
+    };
+    const resolve = (
+      id: string,
+      strategy: string,
+      token: string,
+      fields?: string[],
+    ) =>
+      request(h.app)
+        .post(`/api/v1/sync/conflicts/${id}/resolve`)
+        .set("Authorization", `Bearer ${token}`)
+        .set("Idempotency-Key", randomUUID())
+        .send({
+          strategy,
+          ...(fields ? { fields } : {}),
+          decision_at_device: new Date().toISOString(),
+        });
+
+    const unsafeId = await insertConflict({ status: "SENT" }, { status: "SERVED" });
+    const unsafe = await resolve(unsafeId, "ACCEPT_CLIENT", tokens.dinkes);
+    expect(unsafe.status).toBe(422);
+    expect(unsafe.body.error.details.reason).toBe("FIELD_NOT_SAFE");
+    expect(
+      (await h.db("sync_conflicts").where({ id: unsafeId }).first())
+        .resolution_status,
+    ).toBe("TERBUKA");
+
+    const mergeId = await insertConflict(
+      { weather_code: "HIGH_WAVE_BMKG" },
+      { weather_code: "NORMAL" },
+    );
+    const merge = await resolve(mergeId, "FIELD_MERGE", tokens.dinkes, [
+      "weather_code",
+    ]);
+    expect(merge.status, merge.text).toBe(200);
+    const afterMerge = await h.db("referrals").where({ id: referral.id }).first();
+    expect(afterMerge.weather_code).toBe("HIGH_WAVE_BMKG");
+    expect(new Date(afterMerge.updated_at).getTime()).toBeGreaterThanOrEqual(
+      new Date(referral.updated_at).getTime(),
+    );
+
+    expect((await resolve(mergeId, "FIELD_MERGE", tokens.dinkes, ["weather_code"])).status).toBe(200);
+    expect((await resolve(mergeId, "KEEP_SERVER", tokens.dinkes)).status).toBe(409);
+
+    const keepId = await insertConflict(
+      { weather_code: "EXTREME_WEATHER" },
+      { weather_code: "NORMAL" },
+    );
+    expect((await resolve(keepId, "KEEP_SERVER", tokens.dinkes)).status).toBe(200);
+    expect(
+      (await h.db("referrals").where({ id: referral.id }).first()).weather_code,
+    ).toBe("HIGH_WAVE_BMKG");
+
+    const acceptId = await insertConflict(
+      { weather_code: "EXTREME_WEATHER" },
+      { weather_code: "NORMAL" },
+    );
+    expect((await resolve(acceptId, "ACCEPT_CLIENT", tokens.dinkes)).status).toBe(200);
+    expect(
+      (await h.db("referrals").where({ id: referral.id }).first()).weather_code,
+    ).toBe("EXTREME_WEATHER");
+
+    expect((await resolve(keepId, "KEEP_SERVER", tokens.pkm)).status).toBe(403);
+
+    const audits = await h.db("audit_logs").where({
+      action: "SYNC_CONFLICT_RESOLVED",
+    });
+    expect(audits.length).toBeGreaterThanOrEqual(3);
+    expect(JSON.stringify(audits)).not.toContain("HIGH_WAVE_BMKG");
+  }, 120_000);
 
   it("payload batch > 50 KB ditolak 413", async () => {
     const res = await push(tokens.pkm, [

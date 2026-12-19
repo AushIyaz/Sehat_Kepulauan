@@ -319,17 +319,26 @@ export interface QueueCounts {
   conflicts: number;
   synced: number;
   syncing: number;
+  /** Umur antrean tertua yang belum selesai (epoch ms), null bila kosong. */
+  oldestCreatedAt: number | null;
 }
 
 export async function getQueueCounts(): Promise<QueueCounts> {
   await ensureDbOpen();
   const rows = await db.syncQueue.toArray();
+  const active = rows.filter((r) =>
+    ["PENDING", "FAILED", "CONFLICT", "SYNCING"].includes(r.status),
+  );
   return {
     pending: rows.filter((r) => r.status === "PENDING").length,
     failed: rows.filter((r) => r.status === "FAILED").length,
     conflicts: rows.filter((r) => r.status === "CONFLICT").length,
     synced: rows.filter((r) => r.status === "SYNCED").length,
     syncing: rows.filter((r) => r.status === "SYNCING").length,
+    oldestCreatedAt:
+      active.length > 0
+        ? Math.min(...active.map((r) => r.createdAt))
+        : null,
   };
 }
 

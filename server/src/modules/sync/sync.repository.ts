@@ -80,7 +80,8 @@ export async function listPullRows(
   } else if (scope.role === "RS") {
     query.where("r.to_facility_id", scope.facilityId);
   } else if (scope.role === "TRANSPORT") {
-    query.where("r.status", "CONFIRMED");
+    // Tugas yang sudah dikonfirmasi DAN sedang berjalan tetap bisa diperbarui.
+    query.whereIn("r.status", ["CONFIRMED", "IN_TRANSIT"]);
   }
 
   if (cursor) {
@@ -93,26 +94,36 @@ export async function listPullRows(
   return (await query) as SyncPullRow[];
 }
 
+export interface SyncConflictRow {
+  id: string;
+  entity_type: string;
+  entity_id: string | null;
+  conflict_type: string;
+  resolution_status: string;
+  resolution_strategy: string | null;
+  resolved_at: Date | string | null;
+  client_payload: unknown;
+  server_payload: unknown;
+  received_at_server: Date | string;
+  cursor_received_at?: string;
+}
+
 export async function listConflictRows(
   cursor: { receivedAt: string; id: string } | undefined,
   limit: number,
-): Promise<
-  {
-    id: string;
-    entity_type: string;
-    entity_id: string | null;
-    conflict_type: string;
-    resolution_status: string;
-    received_at_server: Date | string;
-  }[]
-> {
+): Promise<SyncConflictRow[]> {
   const query = db("sync_conflicts").select(
     "id",
     "entity_type",
     "entity_id",
     "conflict_type",
     "resolution_status",
+    "resolution_strategy",
+    "resolved_at",
+    "client_payload",
+    "server_payload",
     "received_at_server",
+    db.raw("received_at_server::text as cursor_received_at"),
   );
   if (cursor) {
     query.whereRaw("(received_at_server, id) < (?::timestamptz, ?::uuid)", [
@@ -122,4 +133,27 @@ export async function listConflictRows(
   }
   query.orderBy("received_at_server", "desc").orderBy("id", "desc").limit(limit + 1);
   return query;
+}
+
+export async function lockConflict(
+  trx: import("knex").Knex.Transaction,
+  id: string,
+): Promise<SyncConflictRow | undefined> {
+  const locked = await trx("sync_conflicts").where({ id }).forUpdate().first("id");
+  if (!locked) return undefined;
+  return trx("sync_conflicts")
+    .where({ id })
+    .select(
+      "id",
+      "entity_type",
+      "entity_id",
+      "conflict_type",
+      "resolution_status",
+      "resolution_strategy",
+      "resolved_at",
+      "client_payload",
+      "server_payload",
+      "received_at_server",
+    )
+    .first();
 }

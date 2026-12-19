@@ -157,6 +157,87 @@ describe("sync-engine (F7)", () => {
     expect((await db.syncMeta.get("last_cursor"))?.value).toBe("kursor-1");
   });
 
+  it("antrean >72 jam TIDAK dibuang otomatis; reconnect mengirim berurutan tanpa duplikasi", async () => {
+    const t0 = Date.now();
+    const first = await enqueueMutation({
+      entityType: "REFERRAL",
+      entityId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      operation: "CREATE",
+      payload: { marker: "A" },
+      decisionAtDevice: "2026-01-01T00:00:00+09:00",
+    });
+    const second = await enqueueMutation({
+      entityType: "REFERRAL",
+      entityId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      operation: "CREATE",
+      payload: { marker: "B" },
+      decisionAtDevice: "2026-01-01T00:05:00+09:00",
+    });
+
+    // Simulasikan 73 jam berlalu: expiresAt sudah lewat, tetapi tidak ada
+    // proses yang boleh menghapus item.
+    await db.syncQueue.toCollection().modify({
+      createdAt: t0 - 73 * 3_600_000,
+      expiresAt: t0 - 3_600_000,
+      nextRetryAt: 0,
+    });
+    expect(await db.syncQueue.count()).toBe(2);
+
+    const later = t0 + 73 * 3_600_000 + 1;
+    const sent: {
+      decision_at_device: string;
+      payload: { marker: string };
+    }[] = [];
+    const client = {
+      getAccessToken: () => "access-uji",
+      hasSessionHint: () => true,
+      getSession: async () => ({ wipe_required: false }),
+      getDeviceId: () => "55555555-5555-4555-8555-555555555555",
+      request: vi.fn(async (_path: string, options: { body: unknown }) => {
+        const items = (
+          options.body as {
+            items: {
+              client_mutation_id: string;
+              entity_id: string;
+              decision_at_device: string;
+              payload: { marker: string };
+            }[];
+          }
+        ).items;
+        sent.push(...items);
+        return {
+          accepted_count: items.length,
+          conflict_count: 0,
+          results: items.map((item) => ({
+            client_mutation_id: item.client_mutation_id,
+            entity_id: item.entity_id,
+            accepted: true,
+            server_status: null,
+            received_at_server: new Date(later).toISOString(),
+            conflict_type: null,
+            message: "ok",
+          })),
+          server_time: new Date(later).toISOString(),
+        };
+      }),
+    } as unknown as AuthClient;
+
+    const result = await flushQueue({ client, online: () => true, now: later });
+    expect(result.accepted).toBe(2);
+    expect(sent.map((item) => item.payload.marker)).toEqual(["A", "B"]);
+    // Cap waktu perangkat asli dipertahankan; received_at_server milik server.
+    expect(sent.map((item) => item.decision_at_device)).toEqual([
+      "2026-01-01T00:00:00+09:00",
+      "2026-01-01T00:05:00+09:00",
+    ]);
+    expect(await db.syncQueue.where("status").equals("SYNCED").count()).toBe(2);
+    expect(await db.syncQueue.count()).toBe(2);
+    expect((await db.syncQueue.get(first))?.decisionAtDevice).toBe(
+      "2026-01-01T00:00:00+09:00",
+    );
+    expect((await db.syncQueue.get(second))?.status).toBe("SYNCED");
+  });
+
   it("backoff eksponensial dengan jitter", () => {
     expect(backoffDelayMs(0, () => 0)).toBe(5_000);
     expect(backoffDelayMs(1, () => 0)).toBe(10_000);

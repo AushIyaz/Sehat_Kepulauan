@@ -3,7 +3,10 @@ import {
   type AuthUser,
   type ReferralStatus,
   type RejectionReasonCode,
+  type TransportDelayCategory,
+  type TransportStatus,
   type Urgency,
+  type WeatherCode,
 } from "@sehatkepulauan/shared";
 
 /** Label faskes (kode/nama), BUKAN username akun, untuk subjudul layar. */
@@ -35,6 +38,53 @@ export const URGENCY_LABEL: Record<Urgency, string> = {
   MENDESAK: "Mendesak",
   RUTIN: "Rutin",
 };
+
+export const TRANSPORT_STATUS_LABEL: Record<TransportStatus, string> = {
+  MENUNGGU: "Menunggu",
+  MENUJU_PUSKESMAS: "Menuju Puskesmas",
+  MENJEMPUT_PASIEN: "Menjemput pasien",
+  MENUJU_RS: "Menuju RS",
+  TIBA_DI_RS: "Tiba di RS",
+  SELESAI: "Selesai",
+  DIBATALKAN: "Dibatalkan",
+};
+
+export const WEATHER_LABEL: Record<WeatherCode, string> = {
+  NORMAL: "Normal",
+  HIGH_WAVE_BMKG: "Gelombang tinggi (BMKG)",
+  EXTREME_WEATHER: "Cuaca ekstrem",
+  OTHER: "Lainnya",
+};
+
+export const DELAY_CATEGORY_LABEL: Record<TransportDelayCategory, string> = {
+  NONE: "Tidak ada keterlambatan",
+  WEATHER: "Keterlambatan cuaca",
+  OPERATIONAL: "Keterlambatan operasional",
+};
+
+export const FOLLOW_UP_STATUS_LABEL: Record<string, string> = {
+  DIPESAN: "Menunggu",
+  DILAKSANAKAN: "Dilaksanakan",
+  TIDAK_DILAKSANAKAN: "Tidak dilaksanakan",
+};
+
+/** Format tanggal Indonesia DD/MM/YYYY (tanggal-saja tidak digeser zona waktu). */
+export function formatTanggalIndonesia(
+  value: string | number | Date | null | undefined,
+): string {
+  if (value === null || value === undefined || value === "") return "—";
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [year, month, day] = value.split("-");
+    return `${day}/${month}/${year}`;
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleDateString("id-ID", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+}
 
 export const REJECTION_LABEL: Record<RejectionReasonCode, string> = {
   BED_FULL: "Tempat tidur penuh",

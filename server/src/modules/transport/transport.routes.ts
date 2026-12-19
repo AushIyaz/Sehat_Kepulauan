@@ -1,21 +1,31 @@
 import { Router } from "express";
-import { requireIdempotencyKey } from "../../middleware/idempotency.js";
 import { requireAuth, requireRole } from "../../middleware/auth.js";
+import { idempotency } from "../../middleware/idempotency.js";
 import {
   getTransportAssignments,
-  getTransportUpdates,
+  getTransportHistory,
   postTransportUpdate,
 } from "./transport.controller.js";
 
+/**
+ * F12 transport laut manual. Semua endpoint TRANSPORT-only, tanpa data
+ * klinis/PII pasien. Path kanonik: /transport/{assignments,history,updates}.
+ */
 export const transportRouter = Router();
-transportRouter.get("/", getTransportUpdates);
-transportRouter.post("/", requireIdempotencyKey, postTransportUpdate);
-
-/** Router guardrail F8/US-TRP-01: penugasan hanya untuk peran TRANSPORT. */
-export const transportAssignmentsRouter = Router();
-transportAssignmentsRouter.get(
+transportRouter.use(requireAuth);
+transportRouter.get(
   "/assignments",
-  requireAuth,
   requireRole("TRANSPORT"),
   getTransportAssignments,
+);
+transportRouter.get(
+  "/history",
+  requireRole("TRANSPORT"),
+  getTransportHistory,
+);
+transportRouter.post(
+  "/updates",
+  requireRole("TRANSPORT"),
+  idempotency,
+  postTransportUpdate,
 );

@@ -7,6 +7,12 @@ interface E2EState {
   databaseUrl: string;
   password: string;
   accounts: Record<string, { username: string; role: string; facility: string }>;
+  fixtures: {
+    referralId: string;
+    referralCode: string;
+    conflictId: string;
+    patientId: string;
+  };
 }
 
 export const e2eState = JSON.parse(

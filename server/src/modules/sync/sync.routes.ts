@@ -4,6 +4,7 @@ import { idempotency } from "../../middleware/idempotency.js";
 import {
   getSyncConflicts,
   getSyncPull,
+  postResolveConflict,
   postSyncPush,
 } from "./sync.controller.js";
 
@@ -14,5 +15,11 @@ import {
 export const syncRouter = Router();
 syncRouter.use(requireAuth);
 syncRouter.get("/conflicts", requireRole("DINKES"), getSyncConflicts);
+syncRouter.post(
+  "/conflicts/:id/resolve",
+  requireRole("DINKES"),
+  idempotency,
+  postResolveConflict,
+);
 syncRouter.get("/pull", getSyncPull);
 syncRouter.post("/push", idempotency, postSyncPush);

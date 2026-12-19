@@ -28,6 +28,8 @@ import {
 } from "../../components/ui";
 import {
   facilityLabel,
+  FOLLOW_UP_STATUS_LABEL,
+  formatTanggalIndonesia,
   missingElementLabel,
   STATUS_LABEL,
 } from "../../lib/referralLabels";
@@ -42,12 +44,6 @@ const SUPPLEMENTABLE = [
   "treatments_given",
   "referral_reason",
 ] as const;
-
-const FOLLOW_UP_LABEL: Record<string, string> = {
-  DIPESAN: "Menunggu",
-  DILAKSANAKAN: "Dilaksanakan",
-  TIDAK_DILAKSANAKAN: "Tidak dilaksanakan",
-};
 
 const FIELD_LABEL: Record<(typeof SUPPLEMENTABLE)[number], string> = {
   age_years: "Usia (tahun)",
@@ -393,10 +389,12 @@ export function ReferralTrackerScreen({ user }: { user: AuthUser }) {
                             : "bg-sky-50 text-sky-700"
                       }`}
                     >
-                      {overdue ? "Jatuh tempo" : FOLLOW_UP_LABEL[row.status] ?? row.status}
+                      {overdue
+                        ? "Jatuh tempo"
+                        : FOLLOW_UP_STATUS_LABEL[row.status] ?? row.status}
                     </span>
                     <span className="text-xs text-slate-500">
-                      Due: {new Date(row.due_at).toLocaleDateString("id-ID")}
+                      Jatuh tempo: {formatTanggalIndonesia(row.due_at)}
                     </span>
                   </div>
                   <p className="mt-1 text-sm text-slate-700">{row.instructions}</p>
@@ -405,12 +403,12 @@ export function ReferralTrackerScreen({ user }: { user: AuthUser }) {
                   ) : null}
                   {row.control_date ? (
                     <p className="text-xs text-slate-500">
-                      Kontrol: {row.control_date}
+                      Kontrol: {formatTanggalIndonesia(row.control_date)}
                     </p>
                   ) : null}
                   {final ? (
                     <p className="mt-1 text-xs text-teal-700">
-                      Selesai: {FOLLOW_UP_LABEL[row.status]}
+                      Selesai: {FOLLOW_UP_STATUS_LABEL[row.status] ?? row.status}
                       {row.notes ? ` · ${row.notes}` : ""}
                     </p>
                   ) : (

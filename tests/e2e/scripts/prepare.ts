@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -115,6 +115,64 @@ try {
   throw error;
 }
 
+// Data E2E deterministik untuk F12 (CONFIRMED) dan UI konflik DINKES.
+const schemaDb = knex({ client: "pg", connection: databaseUrl });
+const facilities = await schemaDb("facilities")
+  .whereIn("code", ["PKM-MLK-01", "RSU-MLK-01"])
+  .select("id", "code");
+const pkmId = facilities.find((f: { code: string }) => f.code === "PKM-MLK-01")?.id;
+const rsId = facilities.find((f: { code: string }) => f.code === "RSU-MLK-01")?.id;
+const village = await schemaDb("villages").first("id");
+const patientId = randomUUID();
+const referralId = randomUUID();
+const conflictId = randomUUID();
+const referralCode = "REF-E2E-F12-0001";
+await schemaDb("patients").insert({
+  id: patientId,
+  synthetic_code: `SYN-E2E-F12-${randomBytes(3).toString("hex").toUpperCase()}`,
+  display_name: "Pasien E2E F12",
+  age_years: 40,
+  sex: "L",
+  village_id: village?.id ?? null,
+  origin_facility_id: pkmId,
+});
+await schemaDb("referrals").insert({
+  id: referralId,
+  referral_code: referralCode,
+  patient_id: patientId,
+  from_facility_id: pkmId,
+  to_facility_id: rsId,
+  status: "CONFIRMED",
+  urgency: "RUTIN",
+  weather_code: "NORMAL",
+  age_years: 40,
+  sex: "L",
+  chief_complaint: "Keluhan E2E F12 (sintetis)",
+  working_diagnosis: "Diagnosis E2E F12 (sintetis)",
+  icd10_code: "A09.9",
+  vital_signs: "TD 120/80 (sintetis)",
+  treatments_given: "Rehidrasi (sintetis)",
+  referral_reason: "Observasi E2E (sintetis)",
+  decision_at_device: new Date(Date.now() - 3_600_000),
+  received_at_server: new Date(Date.now() - 3_600_000),
+  confirmed_at: new Date(Date.now() - 3_000_000),
+  clinical_completeness_pct: 100,
+  missing_fields_pending_json: JSON.stringify([]),
+});
+await schemaDb("sync_conflicts").insert({
+  id: conflictId,
+  entity_id: referralId,
+  entity_type: "REFERRAL",
+  conflict_type: "FIELD_MISMATCH",
+  client_payload: JSON.stringify({ weather_code: "HIGH_WAVE_BMKG" }),
+  server_payload: JSON.stringify({ weather_code: "NORMAL" }),
+  resolution_status: "TERBUKA",
+  decision_at_device: new Date(),
+  received_at_server: new Date(),
+  client_mutation_key: randomUUID(),
+});
+await schemaDb.destroy();
+
 writeFileSync(
   statePath,
   JSON.stringify(
@@ -124,6 +182,7 @@ writeFileSync(
       secrets,
       accounts,
       password,
+      fixtures: { referralId, referralCode, conflictId, patientId },
     },
     null,
     2,

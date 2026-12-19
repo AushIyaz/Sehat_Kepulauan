@@ -32,6 +32,7 @@ import {
 } from "../../components/ui";
 import {
   facilityLabel,
+  FOLLOW_UP_STATUS_LABEL,
   missingElementLabel,
   STATUS_LABEL,
 } from "../../lib/referralLabels";
@@ -638,16 +639,30 @@ export function ClinicalReviewScreen({ user }: { user: AuthUser }) {
                 ).map(([field, label]) => (
                   <label key={field} className="text-sm font-medium text-slate-700">
                     {label}
-                    <input
-                      className="mt-1 block min-h-11 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm"
-                      value={summaryForm[field]}
-                      onChange={(e) =>
-                        setSummaryForm((prev) => ({
-                          ...prev,
-                          [field]: e.target.value,
-                        }))
-                      }
-                    />
+                    {field === "chief_complaint" ? (
+                      <textarea
+                        rows={3}
+                        className="mt-1 block min-h-11 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm"
+                        value={summaryForm[field]}
+                        onChange={(e) =>
+                          setSummaryForm((prev) => ({
+                            ...prev,
+                            [field]: e.target.value,
+                          }))
+                        }
+                      />
+                    ) : (
+                      <input
+                        className="mt-1 block min-h-11 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm"
+                        value={summaryForm[field]}
+                        onChange={(e) =>
+                          setSummaryForm((prev) => ({
+                            ...prev,
+                            [field]: e.target.value,
+                          }))
+                        }
+                      />
+                    )}
                   </label>
                 ))}
               </div>
@@ -702,8 +717,8 @@ export function ClinicalReviewScreen({ user }: { user: AuthUser }) {
                     <span className="font-medium">
                       {row.referral_code ?? row.referral_id.slice(0, 8)}
                     </span>{" "}
-                    · {row.status} · jatuh tempo{" "}
-                    {new Date(row.due_at).toLocaleDateString("id-ID")}
+                    · {FOLLOW_UP_STATUS_LABEL[row.status] ?? row.status} · jatuh
+                    tempo {new Date(row.due_at).toLocaleDateString("id-ID")}
                     <p className="text-xs text-slate-600">{row.instructions}</p>
                     {row.medication_plan ? (
                       <p className="text-xs text-slate-500">Obat: {row.medication_plan}</p>

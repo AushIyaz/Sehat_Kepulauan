@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { CONFLICT_TYPES, REFERRAL_STATUSES, URGENCIES, WEATHER_CODES } from "../enums.js";
+import {
+  CONFLICT_TYPES,
+  REFERRAL_STATUSES,
+  TRANSPORT_STATUSES,
+  URGENCIES,
+  WEATHER_CODES,
+} from "../enums.js";
 import { MAX_SYNC_PUSH_ITEMS } from "../constants.js";
 import {
   cursorPageQuerySchema,
@@ -7,6 +13,9 @@ import {
 } from "./common.schema.js";
 import { clinicalSummarySchema } from "./referral.schema.js";
 import { followUpSchema } from "./followUp.schema.js";
+import {
+  TRANSPORT_DELAY_CATEGORIES,
+} from "./transport.schema.js";
 
 /**
  * Kontrak sinkronisasi F7. Antrean `sync_queue` hidup HANYA di IndexedDB
@@ -104,12 +113,31 @@ export const syncPullItemSchema = z.object({
   /** F5/F6: tidak pernah ada untuk TRANSPORT. */
   clinical_summary: clinicalSummarySchema.nullable().optional(),
   follow_ups: z.array(followUpSchema).optional(),
+  /** F12: info operasional transport terbaru (tanpa data klinis). */
+  transport_latest: z
+    .object({
+      status: z.enum(TRANSPORT_STATUSES),
+      weather_code: z.enum(WEATHER_CODES),
+      delay_category: z.enum(TRANSPORT_DELAY_CATEGORIES),
+      operational_delay_minutes: z.number().int().min(0),
+      eta_at: z.string().datetime({ offset: true }).nullable(),
+      received_at_server: z.string().datetime({ offset: true }).nullable(),
+    })
+    .optional(),
 });
 export type SyncPullItem = z.infer<typeof syncPullItemSchema>;
 
 /** Respons pull: envelope daftar perubahan (paginasi kursor). */
 export const syncPullResponseSchema = successListSchema(syncPullItemSchema);
 export type SyncPullResponse = z.infer<typeof syncPullResponseSchema>;
+
+export const SYNC_RESOLUTION_STRATEGIES = [
+  "KEEP_SERVER",
+  "ACCEPT_CLIENT",
+  "FIELD_MERGE",
+] as const;
+export type SyncResolutionStrategy =
+  (typeof SYNC_RESOLUTION_STRATEGIES)[number];
 
 /** Ringkasan konflik untuk GET /sync/conflicts (tanpa payload mentah). */
 export const syncConflictSummarySchema = z.object({
@@ -118,6 +146,22 @@ export const syncConflictSummarySchema = z.object({
   entity_id: z.string().nullable(),
   conflict_type: z.enum(CONFLICT_TYPES),
   resolution_status: z.string(),
+  resolution_strategy: z.enum(SYNC_RESOLUTION_STRATEGIES).nullable(),
+  resolved_at: z.string().datetime({ offset: true }).nullable(),
+  /** Nama field berbeda saja (tanpa nilai/PII). */
+  fields: z.array(z.string()),
   received_at_server: z.string().datetime({ offset: true }),
 });
 export type SyncConflictSummary = z.infer<typeof syncConflictSummarySchema>;
+
+/** Resolusi manual konflik oleh DINKES (Idempotency-Key wajib di route). */
+export const resolveSyncConflictSchema = z.object({
+  strategy: z.enum(SYNC_RESOLUTION_STRATEGIES),
+  /** Untuk FIELD_MERGE: nama field yang diambil dari sisi klien. */
+  fields: z.array(z.string().min(1).max(64)).max(20).optional(),
+  note: z.string().trim().max(500).optional(),
+  decision_at_device: z.string().datetime({ offset: true }),
+});
+export type ResolveSyncConflictInput = z.infer<
+  typeof resolveSyncConflictSchema
+>;

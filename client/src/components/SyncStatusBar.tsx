@@ -9,6 +9,8 @@ import { useAuth } from "../lib/authStore";
 import { flushQueue, pullChanges } from "../lib/sync-engine";
 import {
   installSyncQueueHooks,
+  isQueueAged,
+  queueAgeLabel,
   refreshQueueCounts,
   syncStatusLabel,
   updateNetworkSync,
@@ -89,8 +91,13 @@ export function SyncStatusBar() {
       className={`flex flex-wrap items-center gap-2 border-b px-4 py-2 text-sm ${tone}`}
     >
       <Icon aria-hidden size={16} />
-      <span data-testid="sync-status-label" className="mr-auto font-medium">
+      <span data-testid="sync-status-label" className="font-medium">
         {label}
+      </span>
+      <span className="mr-auto text-xs opacity-80">
+        PENDING {state.pending} · FAILED {state.failed} · CONFLICT{" "}
+        {state.conflicts} · tertua {queueAgeLabel(state.oldestQueuedAt)}
+        {isQueueAged(state.oldestQueuedAt) ? " · PERINGATAN ≥72 jam" : ""}
       </span>
       <button
         type="button"

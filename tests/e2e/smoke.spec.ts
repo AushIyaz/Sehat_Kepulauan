@@ -1,9 +1,11 @@
 import { expect, test } from "@playwright/test";
 
-test.describe("SehatKepulauan — smoke (stub)", () => {
-  // Aktifkan saat layar Iterasi 1 (Rujukan Baru) sudah dapat diakses.
-  test.fixme("memuat halaman utama berbahasa Indonesia", async ({ page }) => {
+test.describe("SehatKepulauan — smoke", () => {
+  test("memuat halaman login berbahasa Indonesia", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByText("SehatKepulauan")).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "SehatKepulauan" }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Masuk" })).toBeVisible();
   });
 });

@@ -3,6 +3,8 @@ import type { SyncQueueItem } from "./db";
 import { db } from "./db";
 import {
   getNetworkSyncSnapshot,
+  isQueueAged,
+  queueAgeLabel,
   refreshQueueCounts,
   syncStatusLabel,
   updateNetworkSync,
@@ -13,8 +15,10 @@ const base: NetworkSyncSnapshot = {
   online: true,
   phase: "idle",
   pending: 0,
+  syncing: 0,
   failed: 0,
   conflicts: 0,
+  oldestQueuedAt: null,
   lastSyncedAt: null,
 };
 
@@ -31,7 +35,7 @@ function queueRow(status: SyncQueueItem["status"], i: number): SyncQueueItem {
     lastError: null,
     status,
     decisionAtDevice: "2026-01-04T00:00:00.000Z",
-    createdAt: 0,
+    createdAt: 1_700_000_000_000 + i,
     expiresAt: Date.now() + 1000,
   };
 }
@@ -66,8 +70,20 @@ describe("network.store", () => {
     ]);
     await refreshQueueCounts();
     const snapshot = getNetworkSyncSnapshot();
-    expect(snapshot.pending).toBe(2);
+    expect(snapshot.pending).toBe(1);
+    expect(snapshot.syncing).toBe(1);
     expect(snapshot.failed).toBe(1);
     expect(snapshot.conflicts).toBe(1);
+    expect(snapshot.oldestQueuedAt).toBeGreaterThan(0);
+  });
+
+  it("umur antrean diformat jam/hari dan memicu peringatan 72 jam", () => {
+    const now = Date.UTC(2026, 0, 10);
+    expect(queueAgeLabel(now - 5 * 3_600_000, now)).toBe("5 jam");
+    expect(queueAgeLabel(now - 50 * 3_600_000, now)).toBe("2 hari");
+    expect(queueAgeLabel(null, now)).toBe("—");
+    expect(isQueueAged(now - 73 * 3_600_000, now)).toBe(true);
+    expect(isQueueAged(now - 71 * 3_600_000, now)).toBe(false);
+    expect(isQueueAged(null, now)).toBe(false);
   });
 });

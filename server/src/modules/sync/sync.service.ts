@@ -3,6 +3,7 @@ import {
   createFollowUpSchema,
   createPatientSchema,
   createReferralSchema,
+  createTransportUpdateSchema,
   mergePatientSchema,
   referralStatusUpdateSchema,
   supplementReferralSchema,
@@ -10,6 +11,9 @@ import {
   syncPushRequestSchema,
   updateFollowUpSchema,
   upsertClinicalSummarySchema,
+  WEATHER_CODES,
+  type ResolveSyncConflictInput,
+  type SyncConflictSummary,
   type SyncPullItem,
   type SyncPushItem,
   type SyncPushResult,
@@ -38,9 +42,13 @@ import {
   toFollowUp,
 } from "../followUps/followUps.service.js";
 import { listFollowUpsForReferrals } from "../followUps/followUps.repository.js";
+import { createTransportUpdate } from "../transport/transport.service.js";
+import { latestTransportUpdatesForReferrals } from "../transport/transport.repository.js";
 import {
   listConflictRows,
   listPullRows,
+  lockConflict,
+  type SyncConflictRow,
   type SyncPullCursor,
 } from "./sync.repository.js";
 
@@ -228,11 +236,35 @@ async function processItem(
   };
 
   try {
-    if (item.entity_type === "TRANSPORT_UPDATE") {
-      return await finish({
-        ...baseResult(item),
-        message: "Pembaruan transport belum didukung lewat sync push.",
+    if (item.entity_type === "TRANSPORT_UPDATE" && item.operation === "CREATE") {
+      const parsed = createTransportUpdateSchema.safeParse({
+        ...item.payload,
+        referral_id:
+          (item.payload.referral_id as string | undefined) ?? item.entity_id,
+        decision_at_device: item.decision_at_device,
       });
+      if (!parsed.success) {
+        return await finish({
+          ...baseResult(item),
+          message: "Payload pembaruan transport tidak valid.",
+        });
+      }
+      try {
+        const update = await createTransportUpdate(parsed.data, auth);
+        return await finish({
+          ...baseResult(item),
+          accepted: true,
+          received_at_server: update.received_at_server,
+          message: `Pembaruan transport tercatat (${update.delay_category}).`,
+        });
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409) {
+          return await finish(
+            await conflictFromError(error, item, "STATUS_COLLISION"),
+          );
+        }
+        throw error;
+      }
     }
 
     if (item.entity_type === "PATIENT" && item.operation === "CREATE") {
@@ -637,6 +669,32 @@ export async function pullChanges(
     followUpsByReferral.set(followUp.referral_id, list);
   }
 
+  // F12: info transport terbaru (operasional) hanya untuk peran TRANSPORT.
+  const transportLatestByReferral = new Map<
+    string,
+    NonNullable<SyncPullItem["transport_latest"]>
+  >();
+  if (auth.role === "TRANSPORT") {
+    const latestUpdates = await latestTransportUpdatesForReferrals(candidateIds);
+    for (const update of latestUpdates) {
+      if (transportLatestByReferral.has(update.referral_id)) continue;
+      transportLatestByReferral.set(update.referral_id, {
+        status: update.status as NonNullable<
+          SyncPullItem["transport_latest"]
+        >["status"],
+        weather_code: update.weather_code as NonNullable<
+          SyncPullItem["transport_latest"]
+        >["weather_code"],
+        delay_category: update.delay_category as NonNullable<
+          SyncPullItem["transport_latest"]
+        >["delay_category"],
+        operational_delay_minutes: update.operational_delay_minutes,
+        eta_at: iso(update.eta_at),
+        received_at_server: iso(update.received_at_server),
+      });
+    }
+  }
+
   const toItem = (row: (typeof rows)[number]): SyncPullItem => {
     const common = {
       id: row.id,
@@ -652,7 +710,10 @@ export async function pullChanges(
       received_at_server: iso(row.received_at_server),
       updated_at: iso(row.updated_at) as string,
     };
-    if (auth.role === "TRANSPORT") return common;
+    if (auth.role === "TRANSPORT") {
+      const latest = transportLatestByReferral.get(row.id);
+      return { ...common, ...(latest ? { transport_latest: latest } : {}) };
+    }
     const summary = summaryByReferral.get(row.id);
     return {
       ...common,
@@ -704,18 +765,86 @@ export async function pullChanges(
   return response;
 }
 
+function getPath(payload: unknown, path: string): unknown {
+  let current: unknown = payload;
+  for (const part of path.split(".")) {
+    if (current === null || typeof current !== "object") return undefined;
+    current = (current as Record<string, unknown>)[part];
+  }
+  return current;
+}
+
+/** Nama field yang berbeda saja (tanpa nilai) untuk UI konflik. */
+export function diffFieldNames(
+  client: unknown,
+  server: unknown,
+  prefix = "",
+): string[] {
+  const isObject = (value: unknown): value is Record<string, unknown> =>
+    value !== null && typeof value === "object" && !Array.isArray(value);
+  const out: string[] = [];
+  if (isObject(client) && isObject(server)) {
+    const keys = new Set([...Object.keys(client), ...Object.keys(server)]);
+    for (const key of keys) {
+      if (key === "__sehat_credentials_redacted") continue;
+      if (JSON.stringify(client[key]) === JSON.stringify(server[key])) continue;
+      const path = prefix ? `${prefix}.${key}` : key;
+      const cv = client[key];
+      const sv = server[key];
+      if (isObject(cv) && isObject(sv)) out.push(...diffFieldNames(cv, sv, path));
+      else out.push(path);
+    }
+  } else if (JSON.stringify(client) !== JSON.stringify(server) && prefix) {
+    out.push(prefix);
+  }
+  return [...new Set(out)].slice(0, 20);
+}
+
+/**
+ * Field yang boleh diterapkan dari payload klien saat resolusi konflik.
+ * Status state machine TIDAK pernah masuk allowlist.
+ */
+const SAFE_CONFLICT_FIELDS: Record<string, readonly string[]> = {
+  REFERRAL: ["weather_code"],
+  TRANSPORT_UPDATE: ["weather_code", "vehicle_code"],
+};
+
+function isSafeClientValue(payload: unknown, field: string): boolean {
+  const value = getPath(payload, field);
+  if (value === undefined || value === null || value === "[REDACTED]") return false;
+  if (field === "weather_code") {
+    return (
+      typeof value === "string" &&
+      (WEATHER_CODES as readonly string[]).includes(value)
+    );
+  }
+  if (field === "vehicle_code") {
+    return typeof value === "string" && value.length > 0 && value.length <= 64;
+  }
+  return false;
+}
+
+export function conflictSummary(row: SyncConflictRow): SyncConflictSummary {
+  return {
+    id: row.id,
+    entity_type: row.entity_type,
+    entity_id: row.entity_id,
+    conflict_type: row.conflict_type as SyncConflictSummary["conflict_type"],
+    resolution_status: row.resolution_status,
+    resolution_strategy:
+      (row.resolution_strategy as SyncConflictSummary["resolution_strategy"]) ??
+      null,
+    resolved_at: iso(row.resolved_at),
+    fields: diffFieldNames(row.client_payload, row.server_payload),
+    received_at_server: iso(row.received_at_server) as string,
+  };
+}
+
 export async function listSyncConflicts(query: {
   cursor?: string | undefined;
   limit: number;
 }): Promise<{
-  data: {
-    id: string;
-    entity_type: string;
-    entity_id: string | null;
-    conflict_type: string;
-    resolution_status: string;
-    received_at_server: string;
-  }[];
+  data: SyncConflictSummary[];
   pagination: { nextCursor: string | null; hasMore: boolean; limit: number };
 }> {
   let cursor: { receivedAt: string; id: string } | undefined;
@@ -736,20 +865,13 @@ export async function listSyncConflicts(query: {
   const page = hasMore ? rows.slice(0, query.limit) : rows;
   const last = page[page.length - 1];
   return {
-    data: page.map((row) => ({
-      id: row.id,
-      entity_type: row.entity_type,
-      entity_id: row.entity_id,
-      conflict_type: row.conflict_type,
-      resolution_status: row.resolution_status,
-      received_at_server: iso(row.received_at_server) as string,
-    })),
+    data: page.map(conflictSummary),
     pagination: {
       nextCursor:
         hasMore && last
           ? Buffer.from(
               JSON.stringify({
-                receivedAt: iso(last.received_at_server),
+                receivedAt: last.cursor_received_at ?? iso(last.received_at_server),
                 id: last.id,
               }),
               "utf8",
@@ -759,4 +881,124 @@ export async function listSyncConflicts(query: {
       limit: query.limit,
     },
   };
+}
+
+/**
+ * Resolusi manual konflik (DINKES). Hanya field non-redaksi di allowlist
+ * yang boleh diterapkan; status state machine tidak pernah ditimpa.
+ */
+export async function resolveSyncConflict(
+  id: string,
+  input: ResolveSyncConflictInput,
+  auth: AuthContext,
+): Promise<SyncConflictSummary> {
+  if (auth.role !== "DINKES") {
+    throw new ApiError(403, "FORBIDDEN", "Hanya DINKES yang berwenang menyelesaikan konflik.");
+  }
+  return db.transaction(async (trx) => {
+    const row = await lockConflict(trx, id);
+    if (!row) throw new ApiError(404, "NOT_FOUND", "Konflik tidak ditemukan.");
+    if (row.resolution_status !== "TERBUKA") {
+      if (row.resolution_strategy === input.strategy) return conflictSummary(row);
+      throw new ApiError(
+        409,
+        "CONFLICT",
+        "Konflik sudah diselesaikan dengan strategi lain.",
+      );
+    }
+
+    const diff = diffFieldNames(row.client_payload, row.server_payload);
+    let applied: string[] = [];
+    if (input.strategy !== "KEEP_SERVER") {
+      const requested =
+        input.strategy === "FIELD_MERGE" ? (input.fields ?? []) : diff;
+      if (requested.length === 0) {
+        throw new ApiError(
+          422,
+          "UNPROCESSABLE_ENTITY",
+          "Tidak ada field yang dapat diterapkan.",
+          { reason: "NO_FIELDS" },
+        );
+      }
+      const allowlist = SAFE_CONFLICT_FIELDS[row.entity_type] ?? [];
+      const unsafe = requested.filter(
+        (field) =>
+          !allowlist.includes(field) ||
+          !diff.includes(field) ||
+          !isSafeClientValue(row.client_payload, field),
+      );
+      if (unsafe.length > 0) {
+        throw new ApiError(
+          422,
+          "UNPROCESSABLE_ENTITY",
+          "Strategi mencoba menerapkan field ter-redaksi/tidak aman atau mundur pada state machine.",
+          { reason: "FIELD_NOT_SAFE", fields: unsafe },
+        );
+      }
+      applied = requested;
+      const patch: Record<string, unknown> = {};
+      for (const field of applied) patch[field] = getPath(row.client_payload, field);
+
+      if (!row.entity_id) {
+        throw new ApiError(404, "NOT_FOUND", "Entitas target konflik tidak ditemukan.");
+      }
+      if (row.entity_type === "REFERRAL") {
+        const target = await trx("referrals")
+          .where({ id: row.entity_id })
+          .first("id");
+        if (!target) throw new ApiError(404, "NOT_FOUND", "Rujukan target tidak ditemukan.");
+        await trx("referrals")
+          .where({ id: row.entity_id })
+          .update({ ...patch, updated_at: new Date() });
+      } else if (row.entity_type === "TRANSPORT_UPDATE") {
+        const target = await trx("transport_updates")
+          .where({ id: row.entity_id })
+          .first("id");
+        if (!target) {
+          throw new ApiError(404, "NOT_FOUND", "Pembaruan transport target tidak ditemukan.");
+        }
+        await trx("transport_updates")
+          .where({ id: row.entity_id })
+          .update({ ...patch, updated_at: new Date() });
+      } else {
+        throw new ApiError(
+          422,
+          "UNPROCESSABLE_ENTITY",
+          "Tipe entitas ini tidak mendukung penerapan field otomatis.",
+          { reason: "ENTITY_NOT_SUPPORTED" },
+        );
+      }
+    }
+
+    const now = new Date();
+    await trx("sync_conflicts").where({ id }).update({
+      resolution_status: "DISELESAIKAN",
+      resolution_strategy: input.strategy,
+      resolved_at: now,
+      resolved_by_user_id: auth.userId,
+      resolution_note: input.note ?? null,
+    });
+    await writeAudit(
+      {
+        actorUserId: auth.userId,
+        actorRole: auth.role,
+        action: "SYNC_CONFLICT_RESOLVED",
+        entityType: "SYNC_CONFLICT",
+        entityId: id,
+        metadata: {
+          strategy: input.strategy,
+          entity_type: row.entity_type,
+          applied_fields_count: applied.length,
+          decision_at_device: input.decision_at_device,
+        },
+      },
+      trx,
+    );
+    return {
+      ...conflictSummary(row),
+      resolution_status: "DISELESAIKAN",
+      resolution_strategy: input.strategy,
+      resolved_at: now.toISOString(),
+    };
+  });
 }

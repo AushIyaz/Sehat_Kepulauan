@@ -4,7 +4,7 @@ import type { TransportAssignmentSummary } from "@sehatkepulauan/shared";
 import { authClient } from "../../lib/api";
 import { useAuth } from "../../lib/authStore";
 import { pesanGalat } from "../../lib/pesan";
-import { STATUS_LABEL } from "../../lib/referralLabels";
+import { STATUS_LABEL, WEATHER_LABEL } from "../../lib/referralLabels";
 
 function formatJadwal(value: string | null): string {
   return value ? new Date(value).toLocaleString("id-ID") : "Belum dijadwalkan";
@@ -104,7 +104,7 @@ export function TugasTransportScreen() {
                   {row.from_facility_code} → {row.to_facility_code}
                 </td>
                 <td className="py-2 pr-3 text-xs">{STATUS_LABEL[row.status]}</td>
-                <td className="py-2 pr-3 text-xs">{row.weather_code}</td>
+                <td className="py-2 pr-3 text-xs">{WEATHER_LABEL[row.weather_code]}</td>
                 <td className="py-2 text-xs text-slate-500">
                   {formatJadwal(row.scheduled_at)}
                 </td>
